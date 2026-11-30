@@ -30,6 +30,10 @@ type SimOptions struct {
 	// PartnerPass makes the first defender assume that the other defender passes
 	// (what a bot does against humans); by default it assumes the partner whists.
 	PartnerPass bool
+	// Endgame, when positive, plays the sampled deal out exactly (perfect play of
+	// all three hands as the sample shows them) once this many cards or fewer
+	// remain, instead of with the rollout heuristic to the end.
+	Endgame int
 }
 
 // DefaultSimOptions returns the parameters that the lab found to be a plateau.
@@ -57,6 +61,8 @@ type simEvaluator struct {
 	active [3]int
 	rng    *rand.Rand
 	cache  map[simScoreKey][4]float64
+	// endgame is SimOptions.Endgame of the decision being evaluated.
+	endgame int
 }
 
 func newSimEvaluator(v View, seed int64) *simEvaluator {
@@ -111,6 +117,9 @@ func (e *simEvaluator) playout(hands [4]uint32, c Contract, declarer int) [4]int
 		p.dealer = e.v.Dealer
 	}
 	for p.trickNo < 10 {
+		if e.endgame > 0 && p.remaining() <= e.endgame {
+			return solveTricks(p)
+		}
 		moves := p.legal()
 		if moves == 0 {
 			break
@@ -118,6 +127,37 @@ func (e *simEvaluator) playout(hands [4]uint32, c Contract, declarer int) [4]int
 		p.play(p.rolloutCard(moves, e.rng))
 	}
 	return p.taken
+}
+
+// solveTricks plays a sampled deal out with perfect play: the declarer maximises
+// the declarer's tricks, the defenders (who share one aim) minimise them. It
+// returns the tricks every seat takes on the best line.
+func solveTricks(p searchPosition) [4]int {
+	if p.trickNo == 10 {
+		return p.taken
+	}
+	moves := p.reduceMoves(p.legal(), nil)
+	if moves == 0 {
+		return p.taken
+	}
+	var best [4]int
+	bestValue := 0
+	first := true
+	for moves != 0 {
+		card := Card(bits.TrailingZeros32(moves))
+		moves &^= uint32(1) << card
+		next := p
+		next.play(card)
+		result := solveTricks(next)
+		value := result[p.declarer]
+		if p.turn != p.declarer {
+			value = -value
+		}
+		if first || value > bestValue {
+			best, bestValue, first = result, value, false
+		}
+	}
+	return best
 }
 
 func simMask(cards []Card) uint32 {
@@ -252,6 +292,7 @@ func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, 
 		return Command{}, false
 	}
 	e := newSimEvaluator(v, seed)
+	e.endgame = opt.Endgame
 	me := v.Seat
 	mine := simMask(v.Hand)
 	// tricks[sample][suit][noTalon] for the bidder
@@ -359,6 +400,7 @@ func simDiscard(ctx context.Context, opt *SimOptions, v View, seed int64) (Comma
 		cands = cands[:opt.TopK]
 	}
 	e := newSimEvaluator(v, seed)
+	e.endgame = opt.Endgame
 	me := v.Seat
 	mine := simMask(v.Hand)
 	splits := make([][2]uint32, opt.Samples)
@@ -419,6 +461,7 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 		return Command{}, false
 	}
 	e := newSimEvaluator(v, seed)
+	e.endgame = opt.Endgame
 	me, declarer := v.Seat, v.Declarer
 	partner := -1
 	for _, seat := range e.active {

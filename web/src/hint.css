@@ -1,0 +1,21 @@
+/* Pass-or-seven hint, opened by tapping the city name in the header. */
+.brand small { cursor: pointer; }
+.hint-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.hint-table th, .hint-table td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; }
+.hint-table th:first-child, .hint-table td:first-child { text-align: left; font-weight: 500; }
+.hint-table thead th { color: var(--muted); font-weight: 600; }
+.hint-table .hint-current { background: rgba(170, 213, 194, 0.12); }
+.hint-table td.hint-pos { color: #9fd8a8; }
+.hint-table td.hint-neg { color: #f0a0a0; }
+.hint-table tr.hint-set > * { background: rgba(224, 168, 60, 0.20); }
+.hint-table tr.hint-set .hint-current { background: rgba(224, 168, 60, 0.34); }
+.hint-table tr.hint-exit > * { background: rgba(224, 112, 60, 0.22); }
+.hint-table tr.hint-exit .hint-current { background: rgba(224, 112, 60, 0.36); }
+.hint-table tr.hint-set th:first-child, .hint-table tr.hint-exit th:first-child { font-weight: 700; }
+/* The city name and, under it, the smaller note that the hint is behind it. */
+.brand-city { display: flex; flex-direction: column; gap: 1px; margin-left: 12px; }
+.brand .brand-city small { margin-left: 0; }
+.brand .brand-city small.brand-sub { font-size: 7px; letter-spacing: 0.4px; font-weight: 400; text-transform: none; white-space: nowrap; }
+.hint-sort { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.hint-sort select { width: auto; min-width: 0; }
+.hint-table td.hint-empty { background-image: none; }

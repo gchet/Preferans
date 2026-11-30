@@ -41,6 +41,8 @@ type LabPolicy struct {
 	Discard LabHook // discard and contract choice
 	Whist   LabHook // defence: whist, pass, half, return, dealer whist, open/closed
 	Sim     LabSim
+	// Observe, when set, sees every card-play decision with the command chosen for it.
+	Observe func(c LabContext, chosen Command)
 }
 
 // DefaultLabSearch returns the application's current card-play settings.
@@ -140,6 +142,16 @@ func PlayLabDeal(players int, seed int64, policies []LabPolicy) LabResult {
 	if err := s.deal(labDeck(seed)); err != nil {
 		return LabResult{Err: err}
 	}
+	return playLab(s, seed, policies)
+}
+
+// ResumeLabDeal plays a deal to the end from the given state, as PlayLabDeal does.
+// The state is changed; clone it first when it must be reused.
+func ResumeLabDeal(s *State, seed int64, policies []LabPolicy) LabResult {
+	return playLab(s, seed, policies)
+}
+
+func playLab(s *State, seed int64, policies []LabPolicy) LabResult {
 	var decisions int64
 	for step := 0; step < 600; step++ {
 		switch s.Stage {
@@ -182,6 +194,9 @@ func PlayLabDeal(players int, seed int64, policies []LabPolicy) LabResult {
 					command = BotCommand(v)
 				}
 			}
+			if policy.Observe != nil && s.Stage == "play" {
+				policy.Observe(c, command)
+			}
 			command.Seat = seat
 		}
 		command.ID = ID()
@@ -194,3 +209,6 @@ func PlayLabDeal(players int, seed int64, policies []LabPolicy) LabResult {
 	}
 	return LabResult{Err: fmt.Errorf("deal %d did not finish", seed)}
 }
+
+// ScoreForLab scores a finished deal built by hand (reference tables in botlab).
+func ScoreForLab(s *State) { s.score() }

@@ -75,11 +75,64 @@ test('rooms: local language selection persists across screens without changing t
 
 test('about panel opens from the brand and shows version and copyright', async ({page}) => {
   await page.goto(url);
-  await page.locator('#brand').click();
+  await page.locator('.brand > span').first().click();
   await expect(page.locator('#panel')).toContainText('© 2026 gchet');
   await expect(page.locator('#panel .about-version')).toContainText(/\d|dev/);
 });
 
+test('city name in the header opens the play-or-raspasy hint, sorted by the chosen price', async ({page}) => {
+  await page.goto(url);
+  // Both lines under the city name open the hint; the brand itself still opens the version panel.
+  await expect(page.locator('#brand .brand-sub')).toBeVisible();
+  await page.locator('#brand .brand-sub').click();
+  const table = page.locator('#panel .hint-table');
+  await expect(table).toBeVisible();
+  await expect(table).toHaveAttribute('data-players', '3');
+  // Eleven raspasy rows, and for a six and for a seven: set by one, set by two, exit without three.
+  await expect(table.locator('tbody tr')).toHaveCount(17);
+  await expect(table.locator('tbody tr.hint-set')).toHaveCount(6);
+  await expect(table.locator('tbody tr.hint-exit')).toHaveCount(2);
+  // Without any raspasy before, the table is sorted by the price 2, which the combo box shows.
+  await expect(page.locator('#hint-sort')).toHaveValue('2');
+  await expect(table).toHaveAttribute('data-column', '0');
+  // A six is offered under the price 2 only, a seven under the dearer prices only.
+  await expect(table.locator('tr.hint-set[data-level="6"][data-n="1"] td').nth(0)).toHaveText('−55');
+  await expect(table.locator('tr.hint-set[data-level="6"][data-n="1"] td').nth(1)).toHaveText('');
+  await expect(table.locator('tr.hint-set[data-level="7"][data-n="1"] td').nth(0)).toHaveText('');
+  await expect(table.locator('tr.hint-exit[data-level="7"] td').nth(1)).toHaveText('−160');
+  await expect(table.locator('tr.hint-exit[data-level="6"] td').nth(0)).toHaveText('−80');
+  // Sorted from the best result to the worst under the sorted column; rows without a value come last.
+  const sorted = async () => table.evaluate(el => {
+    const column = Number(el.getAttribute('data-column'));
+    const cells = [...el.querySelectorAll('tbody tr')].map(row => row.children[column + 1].textContent!.replace('−', '-').replace('+', ''));
+    const values = cells.filter(c => c !== '').map(Number);
+    const firstEmpty = cells.indexOf('');
+    return {values, emptyLast: firstEmpty < 0 || cells.slice(firstEmpty).every(c => c === ''), count: cells.length};
+  });
+  let state = await sorted();
+  expect([...state.values].sort((a, b) => b - a)).toEqual(state.values);
+  expect(state.emptyLast).toBe(true);
+  // The choice in the combo box re-sorts the table.
+  await page.locator('#hint-sort').selectOption('8');
+  await expect(table).toHaveAttribute('data-column', '2');
+  state = await sorted();
+  expect([...state.values].sort((a, b) => b - a)).toEqual(state.values);
+  expect(state.emptyLast).toBe(true);
+  expect(state.count).toBe(17);
+  await expect(table.locator('tr.hint-set[data-level="6"][data-n="1"] td').nth(2)).toHaveText('');
+});
+
+test('the hint follows the number of players of the current game', async ({page}) => {
+  await page.goto(url);
+  await page.locator('[name="players"]').selectOption('4');
+  await clickIdle(page, page.getByRole('button',{name:'Создать стол →'}));
+  await expect(page.locator('.center.lobby')).toBeVisible();
+  await page.locator('#brand small').first().click();
+  const table = page.locator('#panel .hint-table');
+  await expect(table).toHaveAttribute('data-players', '4');
+  await expect(table.locator('tr.hint-exit[data-level="7"] td').nth(1)).toHaveText('−164');
+  await expect(table.locator('tr.hint-exit[data-level="6"] td').nth(0)).toHaveText('−82');
+});
 test.describe('local offline interface',()=>{
   test.use({hasTouch:true,isMobile:true});
   test('rooms: local bots work without TURN and leave by tapping in both orientations',async({page})=>{

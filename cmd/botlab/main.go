@@ -38,6 +38,12 @@ func main() {
 	switch os.Args[1] {
 	case "eval":
 		err = runEval(os.Args[2:])
+	case "hint":
+		err = runHint(os.Args[2:])
+	case "table":
+		err = runTable(os.Args[2:])
+	case "audit":
+		err = runAudit(os.Args[2:])
 	case "report":
 		err = runReport(os.Args[2:])
 	case "-h", "--help", "help":
@@ -58,6 +64,8 @@ func usage() {
 
 commands:
   eval     play paired deals, X at seat 0 against two Y bots and the other way round
+  audit    find ace-and-one-small-card decisions and compare the bot with a much larger search
+  table    print reference tables of deal results (all-pass deals and the ways out of them)
   report   print the table of all recorded runs
 
 eval flags: -players -deals -first -workers -x -y -name -dir

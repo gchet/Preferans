@@ -18,6 +18,8 @@ import './table-layout-horizontal-hand.css';
 import './misere-tracker.css';
 import './start-layout.css';
 import './voice.css';
+import './hint.css';
+import {hintHTML, hintTableHTML, type HintData} from './hint';
 import { fitCardFans } from './card-fan-layout';
 const appVersion = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__;
 window.addEventListener('resize', () => requestAnimationFrame(fitCardFans));
@@ -184,6 +186,8 @@ let lastError = "";
 let updateChecked = false;
 let lastUpdateError = "";
 let currentPanel = "";
+let hintData: HintData | undefined;
+let hintPrice = 0;
 const safeJoin = (value: string[] | null | undefined, separator = "\n") =>
   (value || []).join(separator);
 const suits = ["♠\uFE0E", "♣\uFE0E", "♦\uFE0E", "♥\uFE0E", t("web.main.text268")],
@@ -849,6 +853,10 @@ function showPanel(kind: string, historyView?: View, botSeat?: number) {
     $("#panel-body").innerHTML=`<section id="bot-models"></section>`;
     void aiUI.assignments($("#bot-models"),v.players,botSeat);
   }
+  if (kind === "hint" && hintData) {
+    $("#panel-title").textContent = t("web.hint.title");
+    $("#panel-body").innerHTML = hintHTML(hintData, hintPrice);
+  }
   if (kind === "about") $("#panel-body").innerHTML = `<section class="about-panel"><div class="table-symbol">♠</div><h3>${t("web.shell.text001")}</h3><p class="about-version">${t("web.about.version", {p0: esc(appVersion)})}</p><p>© 2026 gchet</p><p>${t("web.about.license")}</p><p>${t("web.about.source")}: github.com/gchet/Preferans</p></section>`;
   if (kind === "rules") $("#panel-body").innerHTML = rulesForm(v ? v.rules || defaultRules : appearance.tableRules || defaultRules, v?.target || Number(document.querySelector<HTMLInputElement>('#create-form [name="target"]')?.value || appearance.poolTarget || 30), false, true) + rulesHTML;
   if (kind === "settings")
@@ -977,6 +985,13 @@ async function finishParty() {
   $("#app").innerHTML = "";
   renderStart();
 }
+document.addEventListener("change", (e) => {
+  const select = (e.target as HTMLElement).closest<HTMLSelectElement>("#hint-sort");
+  if (!select || !hintData) return;
+  hintPrice = Number(select.value);
+  $("#hint-table-box").innerHTML = hintTableHTML(hintData, hintPrice);
+});
+
 document.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("button,a");
   if (!b) return;
@@ -1063,6 +1078,18 @@ document.addEventListener("click", (e) => {
     drawing.replaceWith(staticDrawing);
     $("#panel-title").textContent = t("web.main.text018");
   });
+  if (b.id === "brand" && (e.target as Element).closest("small")) {
+    e.preventDefault();
+    void run(async () => {
+      const v = status.view;
+      const players = v && v.players.length === 4 ? 4 : 3;
+      hintData = await rpc<HintData>("hint", {players, rules: v?.rules});
+      // Sort by the price the next all-pass deal costs: 2 before any raspasy, then 4, then 8.
+      hintPrice = v?.passPrice || 0;
+      showPanel("hint");
+    });
+    return;
+  }
   if (b.id === "brand") {
     e.preventDefault();
     showPanel("about");

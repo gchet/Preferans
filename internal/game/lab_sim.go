@@ -32,13 +32,14 @@ func labWhistSim(opt *LabSim) LabHook {
 //
 //	samples, exact, ms   card-play search settings
 //	whist=base|first|always|sim
-//	bid=sim              bidding by simulation
+//	bid=sim|pass         bidding by simulation, or always pass (every deal becomes an all-pass deal)
 //	trump=sim            discard and final contract by simulation
 //	smart                shorthand for bid=sim,trump=sim,whist=sim
 //	sims, topk           simulation samples per decision, discard candidates
 //	margin, passvalue    bid when the best contract beats passvalue+margin points
 //	whistmin             whist when it beats passing by this many points
 //	belief, beliefshift  weight sampled declarer hands by how well they fit the bid (sigma, centre shift)
+//	endgame=N            play sampled deals out exactly once N cards or fewer remain
 //	partner=pass|whist   what the first defender assumes about the other defender (default whist)
 //
 // Unknown keys are an error, so a typo cannot silently turn into a comparison of
@@ -57,11 +58,14 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			bidSim, trumpSim, whistSim = true, true, true
 			continue
 		case "bid", "trump":
-			if value != "sim" && value != "base" {
-				return p, fmt.Errorf("%s=%q: expected sim or base", key, value)
+			if value != "sim" && value != "base" && !(key == "bid" && value == "pass") {
+				return p, fmt.Errorf("%s=%q: expected sim or base (bid also accepts pass)", key, value)
 			}
 			if key == "bid" {
 				bidSim = value == "sim"
+				if value == "pass" {
+					p.Bid = labBidPass
+				}
 			} else {
 				trumpSim = value == "sim"
 			}
@@ -107,6 +111,8 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Sim.PassValue = number
 		case "whistmin":
 			p.Sim.WhistMin = number
+		case "endgame":
+			p.Sim.Endgame = int(number)
 		case "belief":
 			p.Sim.Belief = number
 		case "beliefshift":
@@ -126,4 +132,15 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 		p.Whist = labWhistSim(sim)
 	}
 	return p, nil
+}
+
+// labBidPass passes in the auction, so that every deal is an all-pass deal and only
+// the card play of the all-pass game differs between policies.
+func labBidPass(c LabContext) (Command, bool) {
+	for _, a := range c.View.Actions {
+		if a == "pass" {
+			return Command{Action: "pass"}, true
+		}
+	}
+	return Command{}, false
 }
