@@ -88,8 +88,8 @@ test('city name in the header opens the play-or-raspasy hint, sorted by the chos
   const table = page.locator('#panel .hint-table');
   await expect(table).toBeVisible();
   await expect(table).toHaveAttribute('data-players', '3');
-  // Eleven raspasy rows, and for a six and for a seven: set by one, set by two, exit without three.
-  await expect(table.locator('tbody tr')).toHaveCount(17);
+  // Ten raspasy rows (taking all ten, with two clean opponents, is not offered), and for a six and for a seven: set by one, set by two, exit without three.
+  await expect(table.locator('tbody tr')).toHaveCount(16);
   await expect(table.locator('tbody tr.hint-set')).toHaveCount(6);
   await expect(table.locator('tbody tr.hint-exit')).toHaveCount(2);
   // Without any raspasy before, the table is sorted by the price 2, which the combo box shows.
@@ -101,10 +101,18 @@ test('city name in the header opens the play-or-raspasy hint, sorted by the chos
   await expect(table.locator('tr.hint-set[data-level="7"][data-n="1"] td').nth(0)).toHaveText('');
   await expect(table.locator('tr.hint-exit[data-level="7"] td').nth(1)).toHaveText('−160');
   await expect(table.locator('tr.hint-exit[data-level="6"] td').nth(0)).toHaveText('−80');
+  // A raspasy cell shows the result with nobody clean and with one clean opponent (who writes to the pool).
+  await expect(table.locator('tr[data-kind="raspasy"][data-n="3"] td').nth(1)).toHaveText('+13 / −13');
+  await expect(table.locator('tr[data-kind="raspasy"][data-n="9"] td').nth(1)).toHaveText('– / −253');
+  await expect(table.locator('thead th').nth(2)).toContainText('нет чистых / есть 1 чистый');
   // Sorted from the best result to the worst under the sorted column; rows without a value come last.
   const sorted = async () => table.evaluate(el => {
     const column = Number(el.getAttribute('data-column'));
-    const cells = [...el.querySelectorAll('tbody tr')].map(row => row.children[column + 1].textContent!.replace('−', '-').replace('+', ''));
+    // A raspasy cell reads "nobody clean / one clean"; the left value sorts, the right one when there is none.
+    const cells = [...el.querySelectorAll('tbody tr')].map(row => {
+      const parts = row.children[column + 1].textContent!.split(' / ').map(p => p.replace('−', '-').replace('+', ''));
+      return parts.length === 1 ? parts[0] : (parts[0] !== '–' ? parts[0] : parts[1]);
+    });
     const values = cells.filter(c => c !== '').map(Number);
     const firstEmpty = cells.indexOf('');
     return {values, emptyLast: firstEmpty < 0 || cells.slice(firstEmpty).every(c => c === ''), count: cells.length};
@@ -118,10 +126,20 @@ test('city name in the header opens the play-or-raspasy hint, sorted by the chos
   state = await sorted();
   expect([...state.values].sort((a, b) => b - a)).toEqual(state.values);
   expect(state.emptyLast).toBe(true);
-  expect(state.count).toBe(17);
+  expect(state.count).toBe(16);
   await expect(table.locator('tr.hint-set[data-level="6"][data-n="1"] td').nth(2)).toHaveText('');
 });
 
+test('on the create-table screen the hint follows the Players combo box', async ({page}) => {
+  await page.goto(url);
+  await page.locator('#create-form [name="players"]').selectOption('4');
+  await page.locator('#brand small').first().click();
+  await expect(page.locator('#panel .hint-table')).toHaveAttribute('data-players', '4');
+  await page.keyboard.press('Escape');
+  await page.locator('#create-form [name="players"]').selectOption('3');
+  await page.locator('#brand small').first().click();
+  await expect(page.locator('#panel .hint-table')).toHaveAttribute('data-players', '3');
+});
 test('the hint follows the number of players of the current game', async ({page}) => {
   await page.goto(url);
   await page.locator('[name="players"]').selectOption('4');

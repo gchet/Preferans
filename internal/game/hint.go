@@ -14,6 +14,10 @@ type HintRow struct {
 	Level  int    `json:"level"`  // contract level of a set or an exit: 6 or 7; zero for raspasy
 	N      int    `json:"n"`      // tricks taken in the raspasy, or tricks short in the set
 	Values []*int `json:"values"` // whole whists, one per price in Hint.Prices, nil where not offered
+	// WithClean is, for raspasy only, the result when one of the other players stays clean
+	// (takes no trick and writes to the pool) while Values holds the result when none does;
+	// nil where that case is impossible. Sets and exits have no such pair.
+	WithClean []*int `json:"withClean"`
 }
 
 // Hint is the table the interface shows when the player taps the city name in the header.
@@ -110,29 +114,47 @@ func BuildHint(rules Rules, players int) (Hint, error) {
 	}
 	h := Hint{Players: players, Prices: prices}
 
-	for t := 0; t <= 10; t++ {
+	// Raspasy: the first player takes t tricks. Without a clean opponent the rest is shared
+	// evenly (both others take something); with one, the other player takes all the rest.
+	// Two clean opponents (the first player takes everything) are not offered.
+	raspasy := func(price int, taken [3]int) (*int, error) {
+		s, err := hintState(players, rules)
+		if err != nil {
+			return nil, err
+		}
+		s.AllPass = true
+		s.PassPrice = price
+		s.TrickNo = 10
+		if players == 4 {
+			s.Taken = []int{taken[0], taken[1], taken[2], 0}
+		} else {
+			s.Taken = []int{taken[0], taken[1], taken[2]}
+		}
+		s.score()
+		value := hintWhists(s, 0)
+		return &value, nil
+	}
+	for t := 0; t <= 9; t++ {
 		row := HintRow{Kind: "raspasy", N: t}
 		for _, price := range prices {
-			s, err := hintState(players, rules)
+			var plain *int
+			if t <= 8 {
+				x, y := hintSplit(10 - t)
+				value, err := raspasy(price, [3]int{t, x, y})
+				if err != nil {
+					return Hint{}, err
+				}
+				plain = value
+			}
+			clean, err := raspasy(price, [3]int{t, 10 - t, 0})
 			if err != nil {
 				return Hint{}, err
 			}
-			x, y := hintSplit(10 - t)
-			s.AllPass = true
-			s.PassPrice = price
-			s.TrickNo = 10
-			if players == 4 {
-				s.Taken = []int{t, x, y, 0}
-			} else {
-				s.Taken = []int{t, x, y}
-			}
-			s.score()
-			value := hintWhists(s, 0)
-			row.Values = append(row.Values, &value)
+			row.Values = append(row.Values, plain)
+			row.WithClean = append(row.WithClean, clean)
 		}
 		h.Rows = append(h.Rows, row)
 	}
-
 	// The column of the price 2 (or of the lowest price when the table has no 2).
 	low := 0
 	for i, p := range prices {

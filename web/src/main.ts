@@ -1082,7 +1082,9 @@ document.addEventListener("click", (e) => {
     e.preventDefault();
     void run(async () => {
       const v = status.view;
-      const players = v && v.players.length === 4 ? 4 : 3;
+      // On the create-table screen the "Players" combo box decides; otherwise the current game does.
+      const form = document.querySelector<HTMLSelectElement>("#create-form [name=players]");
+      const players = form && form.offsetParent !== null ? (Number(form.value) === 4 ? 4 : 3) : v && v.players.length === 4 ? 4 : 3;
       hintData = await rpc<HintData>("hint", {players, rules: v?.rules});
       // Sort by the price the next all-pass deal costs: 2 before any raspasy, then 4, then 8.
       hintPrice = v?.passPrice || 0;
