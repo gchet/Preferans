@@ -40,6 +40,7 @@ func labWhistSim(opt *LabSim) LabHook {
 //	whistmin             whist when it beats passing by this many points
 //	belief, beliefshift  weight sampled declarer hands by how well they fit the bid (sigma, centre shift)
 //	endgame=N            play sampled deals out exactly once N cards or fewer remain
+//	passaces=S           lower the value of passing with several aces by S times a table of losses
 //	partner=pass|whist   what the first defender assumes about the other defender (default whist)
 //
 // Unknown keys are an error, so a typo cannot silently turn into a comparison of
@@ -107,6 +108,8 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Sim.TopK = int(number)
 		case "margin":
 			p.Sim.Margin = number
+		case "passaces":
+			p.Sim.PassAces = number
 		case "passvalue":
 			p.Sim.PassValue = number
 		case "whistmin":

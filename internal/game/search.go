@@ -67,6 +67,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	}
 	totals := make([]float64, len(v.Legal))
 	search := searchEngine{ctx: ctx, options: options, rng: rng, view: v}
+	defer search.release()
 	for stats.Samples < options.Samples && ctx.Err() == nil {
 		position, valid := sampler.sample(rng)
 		if !valid {
@@ -231,6 +232,14 @@ type searchEngine struct {
 	view    View
 	nodes   int
 	cache   map[uint32][4]float64
+
+	// Exact search state, see search_tt.go.
+	tt       *transTable
+	salt     uint32
+	prepared bool
+	opposed  bool
+	uScalar  []float64
+	vecByU   map[float64][4]float64
 }
 
 func (e *searchEngine) objective(scores [4]float64, seat int) float64 {
@@ -270,33 +279,6 @@ func (e *searchEngine) terminal(p searchPosition) [4]float64 {
 		result[i] = float64(value) / float64(n)
 	}
 	return result
-}
-func (e *searchEngine) exact(p searchPosition) ([4]float64, bool) {
-	e.nodes++
-	if e.nodes%32 == 0 && e.ctx.Err() != nil {
-		return [4]float64{}, false
-	}
-	if p.trickNo == 10 {
-		return e.leaf(p), true
-	}
-	moves := p.reduceMoves(p.legal(), nil)
-	best := math.Inf(-1)
-	var chosen [4]float64
-	for moves != 0 {
-		card := Card(bits.TrailingZeros32(moves))
-		moves &^= uint32(1) << card
-		next := p
-		next.play(card)
-		result, ok := e.exact(next)
-		if !ok {
-			return result, false
-		}
-		value := e.objective(result, p.turn)
-		if value > best {
-			best, chosen = value, result
-		}
-	}
-	return chosen, true
 }
 func (e *searchEngine) rollout(p searchPosition) ([4]float64, bool) {
 	for p.trickNo < 10 {

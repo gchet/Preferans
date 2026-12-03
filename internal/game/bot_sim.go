@@ -34,7 +34,17 @@ type SimOptions struct {
 	// all three hands as the sample shows them) once this many cards or fewer
 	// remain, instead of with the rollout heuristic to the end.
 	Endgame int
+	// PassAces scales a penalty for passing with strong hands: an all-pass deal costs a hand
+	// with several aces much more than a weak one (it takes many tricks), so passing is not
+	// worth zero. The value of passing is lowered by PassAces times simPassPenalty[aces].
+	PassAces float64
 }
+
+// simPassPenalty is the extra loss, in points, of passing with this many aces: the mean
+// real result of passing in the bid audit was about -0.6, -0.5, -1.7, -2.9, -9.3 points
+// for 0 to 4 aces; the first two are left at the baseline, the others are taken at a
+// careful fraction of the measured loss.
+var simPassPenalty = [5]float64{0, 0, 1.0, 2.5, 6}
 
 // DefaultSimOptions returns the parameters that the lab found to be a plateau.
 func DefaultSimOptions() SimOptions {
@@ -287,9 +297,17 @@ func SimWhistCommand(ctx context.Context, v View, seed int64, samples int) (Comm
 	return command, opt.Samples, true
 }
 
-func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, bool) {
+// simRanked is an ordinary contract with its simulated expected result in points.
+type simRanked struct {
+	Contract Contract
+	Value    float64
+}
+
+// simBidRanking values every ordinary contract the bidder may bid, best first. The bool is
+// false when the stage is not covered or the context ends first.
+func simBidRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]simRanked, bool) {
 	if v.Stage != "auction" || len(v.Hand) != 10 {
-		return Command{}, false
+		return nil, false
 	}
 	e := newSimEvaluator(v, seed)
 	e.endgame = opt.Endgame
@@ -300,7 +318,7 @@ func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, 
 	samples := make([]tricks, 0, opt.Samples)
 	for s := 0; s < opt.Samples; s++ {
 		if ctx.Err() != nil {
-			return Command{}, false
+			return nil, false
 		}
 		u := e.unknown(mine)
 		talon, a, b := u[0:2], u[2:12], u[12:22]
@@ -330,13 +348,11 @@ func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, 
 		}
 		return total / float64(len(samples))
 	}
-	best := math.Inf(-1)
-	var chosen *Contract
+	var ranked []simRanked
 	for _, contract := range v.Contracts {
 		if contract.Misere {
 			continue
 		}
-		ct := contract
 		val := math.Inf(-1)
 		if contract.Suit >= 0 && contract.Suit <= 4 {
 			val = value(contract, contract.Suit)
@@ -345,15 +361,30 @@ func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, 
 				val = math.Max(val, value(contract, suit))
 			}
 		}
-		if val > best {
-			best, chosen = val, &ct
+		ranked = append(ranked, simRanked{Contract: contract, Value: val})
+	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Value > ranked[j].Value })
+	return ranked, true
+}
+
+func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, bool) {
+	ranked, ok := simBidRanking(ctx, opt, v, seed)
+	pass := opt.PassValue
+	if opt.PassAces > 0 {
+		aces := 0
+		for _, card := range v.Hand {
+			if card.Rank() == 7 {
+				aces++
+			}
 		}
+		pass -= opt.PassAces * simPassPenalty[min(aces, 4)]
 	}
-	if chosen != nil && best > opt.PassValue+opt.Margin {
-		return Command{Action: "bid", Contract: chosen}, true
+	if !ok || len(ranked) == 0 || ranked[0].Value <= pass+opt.Margin {
+		// Simulation covers ordinary contracts only: the misere rule and passing stay with BotCommand.
+		return Command{}, false
 	}
-	// Simulation covers ordinary contracts only: the misere rule and passing stay with BotCommand.
-	return Command{}, false
+	chosen := ranked[0].Contract
+	return Command{Action: "bid", Contract: &chosen}, true
 }
 
 // simDiscard chooses the discard and the final contract by simulation.

@@ -212,3 +212,82 @@ func playLab(s *State, seed int64, policies []LabPolicy) LabResult {
 
 // ScoreForLab scores a finished deal built by hand (reference tables in botlab).
 func ScoreForLab(s *State) { s.score() }
+
+// LabAuctionStart deals a deck and returns the state at the start of the auction. The
+// first bidder holds deck[0:10]; with the default dealer that is seat 1.
+func LabAuctionStart(players int, deck []Card) (*State, error) {
+	s, err := New(players, 30)
+	if err != nil {
+		return nil, err
+	}
+	for i := range s.Players {
+		s.Players[i].Ready = true
+	}
+	if err := s.deal(deck); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// LabFirstBidder is the seat that bids first in LabAuctionStart.
+func LabFirstBidder(s *State) int { return s.Active()[0] }
+
+// LabDeckWithHand returns a deck whose first ten cards are the given hand (the first
+// bidder's) and the rest in the order the seed shuffles it.
+func LabDeckWithHand(hand []Card, seed int64) []Card {
+	have := map[Card]bool{}
+	deck := make([]Card, 0, 32)
+	for _, c := range hand {
+		have[c] = true
+		deck = append(deck, c)
+	}
+	var rest []Card
+	for c := 0; c < 32; c++ {
+		if !have[Card(c)] {
+			rest = append(rest, Card(c))
+		}
+	}
+	r := rand.New(rand.NewSource(seed))
+	r.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+	return append(deck, rest...)
+}
+
+// PlayLabDeck plays one complete deal with the given deck.
+func PlayLabDeck(players int, deck []Card, seed int64, policies []LabPolicy) LabResult {
+	if len(policies) != players {
+		return LabResult{Err: fmt.Errorf("need %d policies, got %d", players, len(policies))}
+	}
+	s, err := LabAuctionStart(players, deck)
+	if err != nil {
+		return LabResult{Err: err}
+	}
+	return playLab(s, seed, policies)
+}
+
+// LabBidOptions ranks by simulation the ordinary contracts the first bidder of the deck may
+// bid, and returns the best top of them (the options a bid audit compares with passing).
+func LabBidOptions(players int, deck []Card, seed int64, top, samples int) ([]Contract, error) {
+	s, err := LabAuctionStart(players, deck)
+	if err != nil {
+		return nil, err
+	}
+	opt := DefaultSimOptions()
+	if samples > 0 {
+		opt.Samples = samples
+	}
+	ranked, ok := simBidRanking(context.Background(), &opt, s.View(LabFirstBidder(s)), seed)
+	if !ok {
+		return nil, fmt.Errorf("no ranking for the first bidder")
+	}
+	var out []Contract
+	for i, r := range ranked {
+		if i >= top {
+			break
+		}
+		out = append(out, r.Contract)
+	}
+	return out, nil
+}
+
+// LabDeckForSeed is the deck PlayLabDeal uses for a seed.
+func LabDeckForSeed(seed int64) []Card { return labDeck(seed) }
