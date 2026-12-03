@@ -110,3 +110,20 @@ func TestSimBeliefWeight(t *testing.T) {
 func simSimBelief(opt *SimOptions, hand []Card, c Contract) float64 {
 	return simBeliefWeight(opt, hand, c)
 }
+
+// A hand with four aces and four kings is worth a bid, however pessimistic the estimate of
+// the contract is: passing it into an all-pass deal costs several points (the lab found the
+// bot passed such hands).
+func TestSimBotCommandBidsAStrongHand(t *testing.T) {
+	// aces are rank 7 of each suit, then kings (6) and queens (5)
+	hand := []Card{7, 15, 23, 31, 6, 14, 22, 30, 5, 13}
+	s, err := LabAuctionStart(3, LabDeckWithHand(hand, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seat := LabFirstBidder(s)
+	command, samples, ok := SimBotCommand(context.Background(), s.View(seat), 1, 30)
+	if !ok || samples == 0 || command.Action != "bid" || command.Contract == nil {
+		t.Fatalf("a hand of four aces and four kings did not bid: %+v (ok %v)", command, ok)
+	}
+}

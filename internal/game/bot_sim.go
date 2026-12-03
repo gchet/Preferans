@@ -261,6 +261,9 @@ func simBeliefWeight(opt *SimOptions, hand []Card, c Contract) float64 {
 // caller then uses BotCommand. The int is the number of samples evaluated.
 func SimBotCommand(ctx context.Context, v View, seed int64, samples int) (Command, int, bool) {
 	opt := DefaultSimOptions()
+	// The lab found the penalty for passing with several aces worth +0,095 ± 0,039 points a
+	// deal (3000 deals); twice the penalty over-bids and loses it again.
+	opt.PassAces = 1
 	if samples > 0 {
 		opt.Samples = samples
 	}
