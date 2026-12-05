@@ -22,6 +22,7 @@ import './hint.css';
 import {hintHTML, hintTableHTML, type HintData} from './hint';
 import { fitCardFans } from './card-fan-layout';
 const appVersion = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__;
+const releaseNotes = typeof __RELEASE_NOTES__ === 'undefined' ? '' : __RELEASE_NOTES__;
 window.addEventListener('resize', () => requestAnimationFrame(fitCardFans));
 import { wholeWhists } from "./settlement";
 import {historyTotals, type HistoryEntry} from './history';
@@ -862,7 +863,7 @@ function showPanel(kind: string, historyView?: View, botSeat?: number) {
     $("#panel-title").textContent = t("web.hint.title");
     $("#panel-body").innerHTML = hintHTML(hintData, hintPrice);
   }
-  if (kind === "about") $("#panel-body").innerHTML = `<section class="about-panel"><div class="table-symbol">♠</div><h3>${t("web.shell.text001")}</h3><p class="about-version">${t("web.about.version", {p0: esc(appVersion)})}</p><p>© 2026 gchet</p><p>${t("web.about.license")}</p><p>${t("web.about.source")}: github.com/gchet/Preferans</p></section>`;
+  if (kind === "about") $("#panel-body").innerHTML = `<section class="about-panel"><div class="table-symbol">♠</div><h3>${t("web.shell.text001")}</h3><p class="about-version">${t("web.about.version", {p0: esc(appVersion)})}</p>${releaseNotes ? `<p class="about-notes">${esc(releaseNotes)}</p>` : ""}<p>© 2026 gchet</p><p>${t("web.about.license")}</p><p>${t("web.about.source")}: github.com/gchet/Preferans</p></section>`;
   if (kind === "rules") $("#panel-body").innerHTML = rulesForm(v ? v.rules || defaultRules : appearance.tableRules || defaultRules, v?.target || Number(document.querySelector<HTMLInputElement>('#create-form [name="target"]')?.value || appearance.poolTarget || 30), false, true) + rulesHTML;
   if (kind === "settings")
     $("#panel-body").innerHTML =
