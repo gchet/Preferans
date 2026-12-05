@@ -38,6 +38,15 @@ type SimOptions struct {
 	// with several aces much more than a weak one (it takes many tricks), so passing is not
 	// worth zero. The value of passing is lowered by PassAces times simPassPenalty[aces].
 	PassAces float64
+	// PassSim, when positive, values passing by simulating the all-pass deal of the concrete
+	// hand (see bot_pass.go) instead of the table by aces: 1 is fully simulated, a fraction
+	// blends it with PassValue. PassSimShift moves the tricks threshold at which a bidder
+	// still to speak is assumed to bid (and so not to leave an all-pass deal).
+	PassSim      float64
+	PassSimShift float64
+	// LevelBias is added to the simulated value of a contract of level 6 to 10 (index
+	// level-6): the calibration found by comparing the simulation with real results.
+	LevelBias [5]float64
 }
 
 // simPassPenalty is the extra loss, in points, of passing with this many aces: the mean
@@ -364,6 +373,9 @@ func simBidRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]
 				val = math.Max(val, value(contract, suit))
 			}
 		}
+		if contract.Level >= 6 && contract.Level <= 10 {
+			val += opt.LevelBias[contract.Level-6]
+		}
 		ranked = append(ranked, simRanked{Contract: contract, Value: val})
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Value > ranked[j].Value })
@@ -372,21 +384,12 @@ func simBidRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]
 
 func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, bool) {
 	ranked, ok := simBidRanking(ctx, opt, v, seed)
-	pass := opt.PassValue
-	if opt.PassAces > 0 {
-		aces := 0
-		for _, card := range v.Hand {
-			if card.Rank() == 7 {
-				aces++
-			}
-		}
-		pass -= opt.PassAces * simPassPenalty[min(aces, 4)]
-	}
+	pass := simPassBaseline(ctx, opt, v, seed)
 	if !ok || len(ranked) == 0 || ranked[0].Value <= pass+opt.Margin {
 		// Simulation covers ordinary contracts only: the misere rule and passing stay with BotCommand.
 		return Command{}, false
 	}
-	chosen := ranked[0].Contract
+	chosen := stepBid(v.Contracts, ranked[0].Contract)
 	return Command{Action: "bid", Contract: &chosen}, true
 }
 

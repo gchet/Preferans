@@ -291,3 +291,34 @@ func LabBidOptions(players int, deck []Card, seed int64, top, samples int) ([]Co
 
 // LabDeckForSeed is the deck PlayLabDeal uses for a seed.
 func LabDeckForSeed(seed int64) []Card { return labDeck(seed) }
+
+// LabEstimate is a contract with its simulated value for the first bidder.
+type LabEstimate struct {
+	Contract Contract
+	Value    float64
+}
+
+// LabBidEstimates ranks the first bidder's contracts by simulation with the given options (the
+// top best, with their simulated values, before any LevelBias) and returns the simulated value
+// of passing that the bot would compare them with.
+func LabBidEstimates(players int, deck []Card, seed int64, top int, opt LabSim) ([]LabEstimate, float64, error) {
+	s, err := LabAuctionStart(players, deck)
+	if err != nil {
+		return nil, 0, err
+	}
+	v := s.View(LabFirstBidder(s))
+	plain := opt
+	plain.LevelBias = [5]float64{}
+	ranked, ok := simBidRanking(context.Background(), &plain, v, seed)
+	if !ok {
+		return nil, 0, fmt.Errorf("no ranking for the first bidder")
+	}
+	var out []LabEstimate
+	for i, r := range ranked {
+		if i >= top {
+			break
+		}
+		out = append(out, LabEstimate{r.Contract, r.Value})
+	}
+	return out, simPassBaseline(context.Background(), &opt, v, seed), nil
+}

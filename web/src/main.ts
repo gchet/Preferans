@@ -73,6 +73,9 @@ interface View {
   pauseSeconds?: number;
 	debugBots?: string;
   talonShown?: boolean;
+  canRevise?: boolean;
+  reviseThree?: boolean;
+  discard?: number[];
   claim?: number;
   rules?: TableRules;
   deadline?: number;
@@ -633,6 +636,8 @@ function actionControls(v: View) {
   if (v.stage === "trick") return `<span class="muted">${t("web.main.text156")}</span>`;
   if ((v.actions || []).includes("play") && !status.paused) return `<span class="drag-hint">${t("web.main.text155")}</span>${acts.includes("claim") ? `<button data-action="claim">${t("web.main.text154")}</button>` : ""}`;
   if (status.paused) return fillBots + `<p class="muted">${v.manualPaused ? `${t(v.pausedBy === v.seat ? "web.main.text153" : "web.pause.wait_owner", {p0: esc(v.players[v.pausedBy || 0]?.name)})}` : t("web.main.text152")}${status.roomMode && status.room && !status.roomOnline ? ` <span>${t("web.connection.server")}</span>` : ""}</p>`;
+  // The declarer may still change the choice until a defender has answered.
+  if (v.stage === "defend" && v.canRevise) return `<span class="drag-hint">${t("web.main.change_choice")}</span><button data-action="revise" class="primary">${t("web.main.text144")}</button>${v.reviseThree ? `<button data-action="without-three" title="${t("web.main.text147")}">${t("web.main.text148")}</button>` : ""}`;
   if (v.stage === "dealer-choice" && acts.includes("dealer-skip")) {
     const defenders = [1, 2].map(offset => {
       let seat = v.declarer;
@@ -1114,6 +1119,19 @@ document.addEventListener("click", (e) => {
         return;
       }
       if (action === "bid" || action === "declare" || action === "declare-no-talon") { openContract(action); return; }
+      if (action === "revise") {
+        // Take the declaration back: the move returns to the declarer, the defenders wait.
+        const prevDiscard = v.discard || [];
+        await rpc("command", {command: {id: crypto.randomUUID(), seat: v.seat, revision: v.revision, round: v.round, action: "revise"}});
+        await refreshState();
+        const now = status.view;
+        if (now && now.stage === "discard" && now.actor === now.seat) {
+          selected = talonThrown(now) ? [] : prevDiscard.filter(c => now.hand.includes(c)).slice(0, 2);
+          render();
+          openContract("declare");
+        }
+        return;
+      }
       if (action === "fill-bots") {
         await rpc("fill-bots");
         return;

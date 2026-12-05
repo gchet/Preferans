@@ -41,6 +41,9 @@ func labWhistSim(opt *LabSim) LabHook {
 //	belief, beliefshift  weight sampled declarer hands by how well they fit the bid (sigma, centre shift)
 //	endgame=N            play sampled deals out exactly once N cards or fewer remain
 //	passaces=S           lower the value of passing with several aces by S times a table of losses
+//	passsim=W            value passing by simulating the all-pass deal of the hand (1 = fully, replaces passaces)
+//	passshift=S          tricks threshold shift at which a later bidder is assumed to bid (passsim)
+//	bias6..bias10=B      add B points to the simulated value of contracts of that level (calibration)
 //	partner=pass|whist   what the first defender assumes about the other defender (default whist)
 //
 // Unknown keys are an error, so a typo cannot silently turn into a comparison of
@@ -110,6 +113,13 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Sim.Margin = number
 		case "passaces":
 			p.Sim.PassAces = number
+		case "passsim":
+			p.Sim.PassSim = number
+		case "passshift":
+			p.Sim.PassSimShift = number
+		case "bias6", "bias7", "bias8", "bias9", "bias10":
+			level, _ := strconv.Atoi(strings.TrimPrefix(key, "bias"))
+			p.Sim.LevelBias[level-6] = number
 		case "passvalue":
 			p.Sim.PassValue = number
 		case "whistmin":

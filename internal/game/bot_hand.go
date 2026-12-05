@@ -64,6 +64,25 @@ func misereRisk(hand []Card) float64 {
 	}
 	return risk
 }
+// stepBid makes the bot trade step by step. The contract it wants is not named at once:
+// the bot bids the lowest ordinary contract it may bid (the youngest suit that the earlier
+// calls leave free, "here" included) and climbs only when it is outbid. That gives the
+// opponents less information and keeps more contracts to choose from after the talon,
+// because the final contract only has to be as high as the bid. Misere and no-talon
+// contracts are named as they are.
+func stepBid(allowed []Contract, wanted Contract) Contract {
+	if wanted.Misere || wanted.NoTalon {
+		return wanted
+	}
+	lowest := wanted
+	for _, c := range allowed {
+		if !c.Misere && !c.NoTalon && c.Rank() < lowest.Rank() {
+			lowest = c
+		}
+	}
+	return lowest
+}
+
 func botBid(v View, c Command) Command {
 	c.Action = "pass"
 	bestValue := math.Inf(-1)
@@ -96,6 +115,10 @@ func botBid(v View, c Command) Command {
 			c.Contract = &b
 			bestValue = value
 		}
+	}
+	if c.Action == "bid" && c.Contract != nil {
+		b := stepBid(v.Contracts, *c.Contract)
+		c.Contract = &b
 	}
 	return c
 }

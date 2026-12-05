@@ -55,6 +55,9 @@ type View struct {
 	PassPrice        int          `json:"passPrice"`
 	PassStreak       int          `json:"passStreak"`
 	Actions          []string     `json:"actions"`
+	CanRevise        bool         `json:"canRevise,omitempty"`
+	ReviseThree      bool         `json:"reviseThree,omitempty"`
+	Discard          []Card       `json:"discard,omitempty"`
 	Contracts        []Contract   `json:"contracts"`
 	Legal            []Card       `json:"legal"`
 	PlayHand         []Card       `json:"playHand"`
@@ -155,6 +158,12 @@ func (s *State) View(seat int) View {
 			v.Actions = []string{"catch", "trust"}
 		}
 		return v
+	}
+	if s.canRevise(seat) {
+		// The declarer may still change the choice: no defender has answered yet.
+		v.CanRevise = true
+		v.ReviseThree = !s.Bid.Misere && (s.Bid.Level == 6 || s.Bid.Level == 7)
+		v.Discard = append([]Card{}, s.Discard...)
 	}
 	if s.Actor() != seat {
 		return v

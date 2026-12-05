@@ -38,6 +38,17 @@ type bidHandResult struct {
 	Regret     float64            `json:"regret"`    // judged on the other half, averaged over both ways of splitting
 	RawRegret  float64            `json:"rawRegret"` // best mean minus the bot's, on all samples (biased up)
 	OptionList []string           `json:"options"`
+	Aces       int                `json:"aces"`
+	// Opts lists every compared option with the simulated value the bot saw and the real mean.
+	Opts []auditOpt `json:"opts"`
+}
+
+// auditOpt is one compared first bid: Level 0 is passing.
+type auditOpt struct {
+	Name  string  `json:"name"`
+	Level int     `json:"level"`
+	Sim   float64 `json:"sim"`
+	Real  float64 `json:"real"`
 }
 
 func forcedFirstBid(first *game.Contract, base game.LabPolicy) game.LabPolicy {
@@ -69,7 +80,7 @@ func runBidAudit(args []string) error {
 	top := fs.Int("top", 3, "contracts compared with passing, best by the bot's simulation")
 	first := fs.Int("first", 0, "hands use seeds first+1 .. first+hands")
 	workers := fs.Int("workers", max(1, runtime.NumCPU()/2), "parallel hands")
-	spec := fs.String("policy", "bid=sim,trump=sim,samples=30,ms=300", "policy of every seat except the forced first bid")
+	spec := fs.String("policy", "bid=sim,trump=sim,passaces=1,samples=30,ms=300", "policy of every seat except the forced first bid")
 	rankSamples := fs.Int("rank-samples", 60, "samples of the simulation that picks the contracts to compare")
 	name := fs.String("name", "", "run name (default: bidaudit-<time>)")
 	dir := fs.String("dir", ".lab", "lab directory")
@@ -180,9 +191,15 @@ feed:
 func auditHand(players int, seed int64, k, top, rankSamples int, base game.LabPolicy) (bidHandResult, error) {
 	deck0 := game.LabDeckForSeed(seed)
 	hand := append([]game.Card(nil), deck0[:10]...)
-	options, err := game.LabBidOptions(players, deck0, seed, top, rankSamples)
+	simOpt := base.Sim
+	simOpt.Samples = rankSamples
+	estimates, passSim, err := game.LabBidEstimates(players, deck0, seed, top, simOpt)
 	if err != nil {
 		return bidHandResult{}, err
+	}
+	var options []game.Contract
+	for _, e := range estimates {
+		options = append(options, e.Contract)
 	}
 	type option struct {
 		name     string
@@ -278,5 +295,14 @@ func auditHand(players int, seed int64, k, top, rankSamples int, base game.LabPo
 		res.OptionList = append(res.OptionList, opts[o].name)
 	}
 	res.Means["bot"] = math.Round(mean(points[bot], -1)*100) / 100
+	for _, c := range hand {
+		if c.Rank() == 7 {
+			res.Aces++
+		}
+	}
+	res.Opts = append(res.Opts, auditOpt{Name: "pass", Level: 0, Sim: passSim, Real: mean(points[0], -1)})
+	for i, e := range estimates {
+		res.Opts = append(res.Opts, auditOpt{Name: e.Contract.String(), Level: e.Contract.Level, Sim: e.Value, Real: mean(points[i+1], -1)})
+	}
 	return res, nil
 }

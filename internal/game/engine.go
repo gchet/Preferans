@@ -146,6 +146,15 @@ func (s *State) apply(c Command, deck []Card) error {
 		s.beginTrick(leader)
 		return nil
 	}
+	// Until a defender has answered, the declarer may take the declaration back:
+	// "revise" returns the discard to the hand and the move to the declarer
+	// (the defenders wait), "without-three" leaves the deal right away.
+	if (c.Action == "revise" || c.Action == "without-three") && s.canRevise(c.Seat) {
+		s.reviseDeclaration()
+		if c.Action == "revise" {
+			return nil
+		}
+	}
 	if c.Seat != s.Actor() && !(s.Stage == "catch" && s.isCatcher(c.Seat)) && !(s.Stage == "play" && s.canRespondToClaim(c.Seat) && (c.Action == "accept-claim" || c.Action == "reject-claim")) {
 		return locales.Errorf("go.internal.game.engine.text013")
 	}
