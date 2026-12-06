@@ -210,15 +210,15 @@ pwsh ./scripts/Publish-Release.ps1 -Repository <владелец>/<приват�
 ~~~
 
 По умолчанию издательский скрипт собирает с `-AI Off`. В релиз загружаются
-`Preferans.exe`, `Preferans.apk`, `version.json`, лицензии и `SHA256SUMS.txt`.
+`Preferans.exe`, `Preferans.apk`, лицензии и `SHA256SUMS.txt`.
 Скрипт проверяет флаг ИИ, совпадение версии и размеры файлов; существующий Release
 он не перезаписывает. Если загрузка прервётся, проверьте черновик и готовые
 файлы в `.build/releases/v1.0.4` перед повторными действиями.
 
 После публикации (не для черновика) скрипт сам скачивает выпущенные
-`Preferans.exe`, `Preferans.apk` и `version.json` в `dist` через
-`scripts/Download-Release.ps1` (вместе с `SHA256SUMS.txt`, лицензиями и уведомлениями, если они есть в Release): файлы сверяются с `SHA256SUMS.txt`, `versionName`
-сверяется с тегом, а `dist/Preferans.build.json` обновляется. Так `dist` совпадает с
+`Preferans.exe` и `Preferans.apk` в `dist` через
+`scripts/Download-Release.ps1` (вместе с `SHA256SUMS.txt`, лицензиями и уведомлениями, если они есть в Release): файлы сверяются с `SHA256SUMS.txt`, а `dist/Preferans.build.json` обновляется
+(флаг ИИ берётся из заметок Release). Так `dist` совпадает с
 тем, что реально выпущено. Отключить скачивание можно ключом `-NoDownload`; если оно
 не удалось, Release всё равно опубликован, и скачать его можно отдельно.
 
@@ -245,12 +245,14 @@ pwsh ./scripts/Download-Release.ps1 -Tag v2.0.3
 
 ~~~powershell
 gh release view v1.0.4 --repo <владелец>/<приватный-репозиторий>
-Get-Content dist/version.json
+Get-Content dist/Preferans.build.json
 Get-Content .build/releases/v1.0.4/SHA256SUMS.txt
 ~~~
 
-В `version.json` должны быть `versionName: "1.0.4"`, новый возрастающий
-`versionCode`, `apk: "Preferans.apk"` и `aiEnabled: false`. Скачанные файлы можно
+В `Preferans.build.json` должны быть `aiEnabled: false` и SHA-256 скачанного
+`Preferans.exe`. Файл `version.json` в выпуски больше не входит; его по-прежнему пишет
+локальная сборка (`dist/version.json`), и издательский скрипт проверяет по нему версию
+и флаг ИИ перед загрузкой. Скачанные файлы можно
 проверить командами `Get-FileHash -Algorithm SHA256` и сравнить с
 `SHA256SUMS.txt`.
 

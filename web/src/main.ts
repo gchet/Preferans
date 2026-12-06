@@ -19,7 +19,7 @@ import './misere-tracker.css';
 import './start-layout.css';
 import './voice.css';
 import './hint.css';
-import {hintHTML, hintTableHTML, type HintData} from './hint';
+import {hintHTML, hintInitialPrice, hintTableHTML, type HintData} from './hint';
 import { fitCardFans } from './card-fan-layout';
 const appVersion = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__;
 const releaseNotes = typeof __RELEASE_NOTES__ === 'undefined' ? '' : __RELEASE_NOTES__;
@@ -515,23 +515,55 @@ function tableProgress(v: View): string {
   const seconds = v.stage === 'finished' ? 0 : v.deadline ? Math.max(0,v.deadline-Math.floor(Date.now()/1000)) : (v.rules?.minutes || 0)*60;
   return `${t("web.main.text196")} <span>${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}</span>`;
 }
-function updateBotThinking() {
-  const thinking=status.paused ? undefined : status.view?.botThinking;
-  for (const icon of document.querySelectorAll<HTMLElement>('.bot-model-icon')) {
-    let indicator=icon.parentElement!.querySelector<HTMLElement>('.bot-thinking');
-    if (!thinking || Number(icon.dataset.botSeat)!==thinking.seat) { indicator?.remove(); continue; }
-    if (!indicator) {
-      indicator=document.createElement('span');
-      indicator.className='bot-thinking';
-      indicator.title=t('web.ai.thinking');
-      indicator.innerHTML='<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M2 1h12v4l-5 5 5 5v4H2v-4l5-5-5-5Z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 17h8l-4-4Z" fill="currentColor"/></svg><span></span>';
-      icon.parentElement!.append(indicator);
-    }
-    const elapsed=Math.max(0,Math.floor((Date.now()-thinking.startedAt)/1000));
-    indicator.querySelector('span')!.textContent=t('web.ai.elapsed',{p0:elapsed});
-    indicator.setAttribute('aria-label',`${t('web.ai.thinking')}: ${t('web.ai.elapsed',{p0:elapsed})}`);
-  }
+// The seat the table is waiting for (a pause is not taken into account).
+function waitedSeat(v: View): number {
+  return !["lobby", "trick", "round", "finished"].includes(v.stage) ? (v.stage === "play" && v.claim == null ? v.turn : v.actor) : -1;
 }
+// When the seat that is to move started thinking; a pause does not count.
+let thinkClock: {key: string; since: number; frozenAt: number} | null = null;
+// Every player (bots too) who is to move shows the seconds he has been thinking over the move.
+function updateThinkTimers() {
+  const v = status.view;
+  const now = Date.now();
+  const paused = status.paused || !!v?.pausedAt;
+  let seat = -1;
+  let since = now;
+  const waited = v ? waitedSeat(v) : -1;
+  if (v && waited >= 0) {
+    const key = `${v.id}/${v.revision}/${waited}`;
+    if (thinkClock?.key !== key) thinkClock = {key, since: now, frozenAt: 0};
+    if (paused) {
+      if (!thinkClock.frozenAt) thinkClock.frozenAt = now;
+    } else if (thinkClock.frozenAt) {
+      thinkClock.since += now - thinkClock.frozenAt;
+      thinkClock.frozenAt = 0;
+    }
+    if (!paused) { seat = waited; since = thinkClock.since; }
+  } else if (!v) thinkClock = null;
+  // The host knows exactly when a bot started thinking.
+  const bot = paused ? undefined : v?.botThinking;
+  if (bot) { seat = bot.seat; since = bot.startedAt; }
+  for (const old of document.querySelectorAll<HTMLElement>('.bot-thinking')) if (Number(old.dataset.thinkSeat) !== seat) old.remove();
+  if (!v || seat < 0) return;
+  const holder = document.querySelector<HTMLElement>(seat === v.seat ? '.hand-label strong' : `.player[data-seat="${seat}"] .player-info strong`);
+  if (!holder) return;
+  let indicator = holder.querySelector<HTMLElement>(':scope > .bot-thinking');
+  if (!indicator) {
+    indicator = document.createElement('span');
+    indicator.className = 'bot-thinking';
+    indicator.dataset.thinkSeat = String(seat);
+    indicator.title = t('web.ai.thinking');
+    indicator.innerHTML = '<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M2 1h12v4l-5 5 5 5v4H2v-4l5-5-5-5Z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 17h8l-4-4Z" fill="currentColor"/></svg><span></span>';
+    const own = holder.querySelector('.own-taken');
+    if (own) own.after(indicator); else holder.append(indicator);
+  }
+  const elapsed = Math.max(0, Math.floor((now - since) / 1000));
+  const text = t('web.ai.elapsed', {p0: elapsed});
+  const label = indicator.querySelector('span')!;
+  if (label.textContent !== text) label.textContent = text;
+  indicator.setAttribute('aria-label', `${t('web.ai.thinking')}: ${text}`);
+}
+setInterval(updateThinkTimers, 500);
 function botModelIcon(v:View,seat:number) {
   if(status.aiEnabled === false && !debugEnabled()) return "";
   if(status.host && v.debugWaitingSeat===seat) return `<button type="button" class="bot-model-icon" data-bot-seat="${seat}" title="${esc(t('web.debug.wait',{p0:v.players[seat].name}))}" aria-label="${esc(t('web.debug.menu',{p0:v.players[seat].name}))}">⏳</button>`;
@@ -571,7 +603,7 @@ function render() {
   document.body.classList.add("at-table");
   document.body.dataset.stage = v.stage;
   const mine = v.actor === v.seat;
-  const actingSeat = !status.paused && !["lobby", "trick", "round", "finished"].includes(v.stage) ? (v.stage === "play" && v.claim == null ? v.turn : v.actor) : -1;
+  const actingSeat = status.paused ? -1 : waitedSeat(v);
   const turnText = status.paused ? t("web.main.text194") : actingSeat < 0 ? stages[v.stage] : actingSeat === v.seat ? t("web.main.text193") : `${t("web.main.text192", {p0: v.players[actingSeat]?.name || ""})}`;
   const title = v.allPass
     ? passLabel(v)
@@ -600,7 +632,7 @@ function render() {
  <div class="playing-field ${v.players.length === 3 ? "three-player-table" : ""}"><section class="opponents">${other
    .map(
      ({ p, i }) =>
-       `<article class="player ${(i-v.seat+v.players.length)%v.players.length === 1 ? 'player-left' : 'player-right'} ${v.players.length === 4 && (i - v.seat + 4) % 4 === 2 ? "player-top" : ""} ${actingSeat === i ? "active" : ""} ${!p.bot && !status.connected[i] ? "connection-lost" : ""}"><div class="player-info"><div class="speech">${esc(role(v, i))}</div>${!p.bot && !status.connected[i] ? `<small class="reconnecting-label">${t("web.main.text164")}<span class="connection-detail">${esc(connectionDetail(i))}</span></small>` : ""}${actingSeat === i ? `<span class="turn-badge">${t("web.main.text165")}</span>` : ""}${p.bot ? "" : `<div class="avatar">${esc(p.name.slice(0, 1))}</div>`}<div><strong>${p.bot ? botModelIcon(v,i) : ""}${esc(p.name)}</strong>${p.bot ? "" : tableVoiceIcon(i, false)}<div class="seat-marks">${v.stage !== "lobby" && v.round > 0 ? `<span data-taken title="${t("web.main.text166")}">${v.taken?.[i] || 0}</span>${i === (v.dealer + 1) % v.players.length ? `<span class="first-hand">${t("web.main.text162")}</span>` : ""}` : ""}</div></div></div><div class="player-cards">${(v.players.length === 4 && i === v.dealer ? dealerHand : "") + (p.cards?.length
+       `<article data-seat="${i}" class="player ${(i-v.seat+v.players.length)%v.players.length === 1 ? 'player-left' : 'player-right'} ${v.players.length === 4 && (i - v.seat + 4) % 4 === 2 ? "player-top" : ""} ${actingSeat === i ? "active" : ""} ${!p.bot && !status.connected[i] ? "connection-lost" : ""}"><div class="player-info"><div class="speech">${esc(role(v, i))}</div>${!p.bot && !status.connected[i] ? `<small class="reconnecting-label">${t("web.main.text164")}<span class="connection-detail">${esc(connectionDetail(i))}</span></small>` : ""}${actingSeat === i ? `<span class="turn-badge">${t("web.main.text165")}</span>` : ""}${p.bot ? "" : `<div class="avatar">${esc(p.name.slice(0, 1))}</div>`}<div><strong>${p.bot ? botModelIcon(v,i) : ""}${esc(p.name)}</strong>${p.bot ? "" : tableVoiceIcon(i, false)}<div class="seat-marks">${v.stage !== "lobby" && v.round > 0 ? `<span data-taken title="${t("web.main.text166")}">${v.taken?.[i] || 0}</span>${i === (v.dealer + 1) % v.players.length ? `<span class="first-hand">${t("web.main.text162")}</span>` : ""}` : ""}</div></div></div><div class="player-cards">${(v.players.length === 4 && i === v.dealer ? dealerHand : "") + (p.cards?.length
            ? `<div class="exposed">${groupedCards(p.cards, c => card(c, mine && v.claim == null && !status.paused && v.stage === "play" && v.turn === i, mine && v.stage === "play" && v.turn === i && !(v.legal || []).includes(c)))}</div>`
            : p.count
              ? v.players.length === 4 && (i - v.seat + 4) % 4 === 2
@@ -617,7 +649,7 @@ function render() {
       const pos = rel === 0 ? "self" : rel === 1 ? "left" : v.players.length === 4 && rel === 2 ? "top" : "right";
       return `<div class="trick-seat-${pos}" style="--trick-order:${n}">${card(p.card)}<small>${p.seat < 0 ? t("web.main.text171") : esc(v.players[p.seat].name)}</small></div>`;
     }).join("") || ""}</div>${v.stage === "round" || v.stage === "finished" ? roundSummary(v) : ""}</section>`}
- </div>${v.stage === "discard" && mine && talonThrown(v) ? `<section class="discard-tray-spacer" aria-hidden="true"></section>` : ""}${v.stage === "discard" && mine && !talonThrown(v) ? `<section class="discard-tray" aria-label="${t("web.main.text175")}"><span>${t("web.main.text176", {p0: selected.length})}</span>${selected.map(c => card(c, true)).join("")}</section>` : ""}<section class="hand-area ${actingSeat === v.seat ? "active-hand" : ""}"><div class="hand-label"><strong>${esc(v.players[v.seat].name)} ${v.players[v.seat].bot ? "" : tableVoiceIcon(v.seat, true)} <span class="own-taken" data-taken title="${t("web.main.text166")}">${v.taken?.[v.seat] || 0}</span> <small>${t("web.main.text185", {p10: esc(role(v, v.seat)), p11: v.dealer === v.seat ? t("web.main.text177") : ""})}</small></strong><span>${v.stage === "finished" ? t("web.main.text184") : v.stage === "round" ? t("web.main.text183") : mine && v.claim == null && v.stage === "play" && v.turn !== v.seat ? `${t("web.main.text182", {p0: esc(v.players[v.turn].name)})}` : mine ? t("web.main.text181") : v.stage === "lobby" ? t("web.main.text180") : `${t("web.main.text179", {p0: esc(v.players[v.actor]?.name || t("web.main.text178"))})}`}</span></div>${v.players.length === 4 && v.seat === v.dealer ? dealerHand : ""}<div class="hand" style="--count:${Math.max(hand.length, 1)}">${groupedCards(hand.filter(c => v.stage !== "discard" || talonThrown(v) || !selected.includes(c)), c => card(c, canSelect , canSelect && v.stage === "play" && !(v.legal || []).includes(c)))}</div><div class="action-area">${actionControls(v)}</div></section>`;
+ </div>${v.stage === "discard" && mine && talonThrown(v) ? `<section class="discard-tray-spacer" aria-hidden="true"></section>` : ""}${v.stage === "discard" && mine && !talonThrown(v) ? `<section class="discard-tray" aria-label="${t("web.main.text175")}"><span>${t("web.main.text176", {p0: selected.length})}</span>${selected.map(c => card(c, true)).join("")}</section>` : ""}<section data-seat="${v.seat}" class="hand-area ${actingSeat === v.seat ? "active-hand" : ""}"><div class="hand-label"><strong>${esc(v.players[v.seat].name)} ${v.players[v.seat].bot ? "" : tableVoiceIcon(v.seat, true)} <span class="own-taken" data-taken title="${t("web.main.text166")}">${v.taken?.[v.seat] || 0}</span> <small>${t("web.main.text185", {p10: esc(role(v, v.seat)), p11: v.dealer === v.seat ? t("web.main.text177") : ""})}</small></strong><span>${v.stage === "finished" ? t("web.main.text184") : v.stage === "round" ? t("web.main.text183") : mine && v.claim == null && v.stage === "play" && v.turn !== v.seat ? `${t("web.main.text182", {p0: esc(v.players[v.turn].name)})}` : mine ? t("web.main.text181") : v.stage === "lobby" ? t("web.main.text180") : `${t("web.main.text179", {p0: esc(v.players[v.actor]?.name || t("web.main.text178"))})}`}</span></div>${v.players.length === 4 && v.seat === v.dealer ? dealerHand : ""}<div class="hand" style="--count:${Math.max(hand.length, 1)}">${groupedCards(hand.filter(c => v.stage !== "discard" || talonThrown(v) || !selected.includes(c)), c => card(c, canSelect , canSelect && v.stage === "play" && !(v.legal || []).includes(c)))}</div><div class="action-area">${actionControls(v)}</div></section>`;
   document.querySelector('.playing-field')?.insertAdjacentHTML('beforeend', lastTrick(v));
   if(status.host && v.debugWaitingSeat!=null) {
     document.querySelector<HTMLElement>(`.bot-model-icon[data-bot-seat="${v.debugWaitingSeat}"]`)?.closest<HTMLElement>('.player')?.setAttribute('data-debug-waiting',String(v.debugWaitingSeat));
@@ -991,11 +1023,23 @@ async function finishParty() {
   $("#app").innerHTML = "";
   renderStart();
 }
-document.addEventListener("change", (e) => {
-  const select = (e.target as HTMLElement).closest<HTMLSelectElement>("#hint-sort");
-  if (!select || !hintData) return;
-  hintPrice = Number(select.value);
+// A click or tap on a price header of the hint sorts the table by that column.
+function sortHintBy(header: HTMLElement) {
+  if (!hintData) return;
+  hintPrice = Number(header.dataset.hintPrice);
   $("#hint-table-box").innerHTML = hintTableHTML(hintData, hintPrice);
+  document.querySelector<HTMLElement>(`#hint-table-box th[data-hint-price="${hintPrice}"]`)?.focus({preventScroll: true});
+}
+document.addEventListener("click", (e) => {
+  const header = (e.target as HTMLElement).closest<HTMLElement>("th[data-hint-price]");
+  if (header) sortHintBy(header);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const header = (e.target as HTMLElement).closest<HTMLElement>("th[data-hint-price]");
+  if (!header) return;
+  e.preventDefault();
+  sortHintBy(header);
 });
 
 document.addEventListener("click", (e) => {
@@ -1092,8 +1136,8 @@ document.addEventListener("click", (e) => {
       const form = document.querySelector<HTMLSelectElement>("#create-form [name=players]");
       const players = form && form.offsetParent !== null ? (Number(form.value) === 4 ? 4 : 3) : v && v.players.length === 4 ? 4 : 3;
       hintData = await rpc<HintData>("hint", {players, rules: v?.rules});
-      // Sort by the price the next all-pass deal costs: 2 before any raspasy, then 4, then 8.
-      hintPrice = v?.passPrice || 0;
+      // Sort by the price the next all-pass deal costs: 2 before any raspasy, then 4 after those at 2, then 8.
+      hintPrice = hintInitialPrice(hintData.prices, v?.passStreak || 0);
       showPanel("hint");
     });
     return;
@@ -1367,7 +1411,7 @@ async function refreshState() {
     shownAIReview="";
     if(currentPanel==="ai-review"){ $<HTMLDialogElement>("#panel").close();currentPanel=""; }
   }
-  updateBotThinking();
+  updateThinkTimers();
   syncAISettingsTab();
   roomUI.paint();
   updateLogFileSize(s);

@@ -4,10 +4,12 @@
 Скачивает опубликованный Release с GitHub в каталог dist и проверяет файлы.
 
 .DESCRIPTION
-Берёт Preferans.exe, Preferans.apk и version.json из Release, сверяет их с SHA256SUMS.txt,
-проверяет, что versionName в version.json совпадает с тегом, и кладёт в dist
-(по умолчанию — каталог dist проекта). Рядом обновляется Preferans.build.json
-(флаг ИИ и SHA-256 exe), поэтому dist остаётся согласованным с тем, что выпущено.
+Берёт Preferans.exe и Preferans.apk из Release, сверяет их с SHA256SUMS.txt
+и кладёт в dist (по умолчанию — каталог dist проекта). Рядом обновляется
+Preferans.build.json (флаг ИИ и SHA-256 exe), поэтому dist остаётся согласованным
+с тем, что выпущено. Флаг ИИ берётся из заметок Release («ИИ: On»); выпуски GitHub
+Actions собираются без ИИ. Файл version.json в выпуски больше не входит; у старых
+выпусков он игнорируется.
 Нужен для выпусков, которые собирает GitHub Actions (публичный gchet/Preferans):
 локальный dist после них отличается от опубликованных файлов.
 Черновики не скачиваются, пока не указан -AllowDraft.
@@ -33,9 +35,9 @@ function Invoke-Gh([string[]]$Arguments) {
 
 $null = Get-Command gh -ErrorAction Stop
 $null = Invoke-Gh @('auth', 'status', '--hostname', 'github.com')
-$release = (Invoke-Gh @('release', 'view', $Tag, '--repo', $Repository, '--json', 'isDraft,assets,tagName')) | ConvertFrom-Json
+$release = (Invoke-Gh @('release', 'view', $Tag, '--repo', $Repository, '--json', 'isDraft,assets,tagName,body')) | ConvertFrom-Json
 if ($release.isDraft -and !$AllowDraft) { throw "Release $Tag ещё черновик. Опубликуйте его или добавьте -AllowDraft." }
-$binaries = @('Preferans.exe', 'Preferans.apk', 'version.json')
+$binaries = @('Preferans.exe', 'Preferans.apk')
 $names = @($release.assets | ForEach-Object { $_.name })
 # Остальные файлы выпуска обновляются в dist, если они есть: иначе рядом остались бы суммы и лицензии прежней версии.
 $extras = @('SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'third-party-licenses.zip') | Where-Object { $names -contains $_ }
@@ -67,9 +69,7 @@ try {
         if ($name -eq 'SHA256SUMS.txt' -or !$expected.ContainsKey($name)) { continue }
         if ((Get-FileHash -LiteralPath (Join-Path $work $name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[$name]) { throw "Контрольная сумма $name не совпадает с SHA256SUMS.txt." }
     }
-    $manifest = Get-Content -LiteralPath (Join-Path $work 'version.json') -Raw -Encoding utf8 | ConvertFrom-Json
-    if ($manifest.versionName -ne $Tag.Substring(1)) { throw "versionName ($($manifest.versionName)) не соответствует тегу $Tag." }
-    if ($manifest.apk -ne 'Preferans.apk') { throw 'version.json указывает не на Preferans.apk.' }
+    $aiEnabled = [bool]($release.body -match '(?m)ИИ:\s*On\b')
 
     $null = New-Item -ItemType Directory -Force -Path $Destination
     foreach ($name in $binaries + $extras) {
@@ -82,9 +82,9 @@ try {
             throw "Не удалось обновить $target (файл занят запущенной программой?): $($_.Exception.Message)"
         }
     }
-    [ordered]@{ aiEnabled = [bool]$manifest.aiEnabled; sha256 = $hashes['Preferans.exe'] } | ConvertTo-Json |
+    [ordered]@{ aiEnabled = $aiEnabled; sha256 = $hashes['Preferans.exe'] } | ConvertTo-Json |
         Set-Content -LiteralPath (Join-Path $Destination 'Preferans.build.json') -Encoding utf8NoBOM
-    Write-Host "Скачано: $Repository $Tag -> $Destination (версия $($manifest.versionName), код $($manifest.versionCode), ИИ: $($manifest.aiEnabled))."
+    Write-Host "Скачано: $Repository $Tag -> $Destination (версия $($Tag.Substring(1)), ИИ: $aiEnabled)."
     foreach ($name in $binaries) { Write-Host ("  {0}  {1}" -f $hashes[$name], $name) }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

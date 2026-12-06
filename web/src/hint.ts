@@ -32,6 +32,12 @@ export function hintColumn(prices: number[], wanted: number): number {
   return best;
 }
 
+/** The price to sort by when the hint opens: the price of the next all-pass deal (2 before any raspasy, then 4, then 8 and onwards). */
+export function hintInitialPrice(prices: number[], streak: number): number {
+  if (!prices.length) return 0;
+  return prices[Math.min(Math.max(streak, 0), prices.length - 1)];
+}
+
 /** The result a row is sorted by under a column: "nobody clean", else "one clean"; null when not offered. */
 export function hintKey(row: HintRow, column: number): number | null {
   const plain = row.values[column];
@@ -60,13 +66,18 @@ function rowLabel(row: HintRow): string {
   return t('web.hint.raspasy', {p0: row.n});
 }
 
-/** The table and its legend, sorted by the raspasy price chosen in the combo box. */
+/** The table and its legend, sorted by the raspasy price of the column that was clicked. */
 export function hintTableHTML(data: HintData, sortPrice: number): string {
   const column = hintColumn(data.prices, sortPrice);
   const number = new Intl.NumberFormat(locale, {signDisplay: 'exceptZero'});
   const format = (value: number | null) => (value === null || value === undefined ? '–' : number.format(value).replace('-', '−'));
+  // A click or tap on a price header sorts the table by that column.
   const head = data.prices
-    .map((price, i) => `<th scope="col"${i === column ? ' class="hint-current"' : ''}>${escape(t('web.hint.price', {p0: price}))}<small>${escape(t('web.hint.clean_header'))}</small></th>`)
+    .map((price, i) => {
+      const label = t('web.hint.price', {p0: price});
+      const current = i === column;
+      return `<th scope="col" class="hint-sortable${current ? ' hint-current' : ''}" data-hint-price="${price}" role="button" tabindex="0" aria-sort="${current ? 'descending' : 'none'}" title="${escape(`${t('web.hint.sort_by')} ${label}`)}">${escape(label)}${current ? '<span class="hint-arrow" aria-hidden="true"> ▼</span>' : ''}<small>${escape(t('web.hint.clean_header'))}</small></th>`;
+    })
     .join('');
   const body = sortedHintRows(data.rows, column)
     .map(row => {
@@ -88,13 +99,8 @@ export function hintTableHTML(data: HintData, sortPrice: number): string {
     + `<p class="muted">${escape(t('web.hint.legend', {p0: data.prices[column]}))}</p>`;
 }
 
-/** The whole window: intro, the combo box choosing the price to sort by, and the table. */
+/** The whole window: intro and the table (its price headers choose the sort column). */
 export function hintHTML(data: HintData, sortPrice: number): string {
-  const column = hintColumn(data.prices, sortPrice);
-  const options = data.prices
-    .map((price, i) => `<option value="${price}"${i === column ? ' selected' : ''}>${escape(t('web.hint.price', {p0: price}))}</option>`)
-    .join('');
   return `<section class="hint-panel"><p class="muted">${escape(t('web.hint.intro', {p0: data.players}))}</p>`
-    + `<label class="hint-sort">${escape(t('web.hint.sort_by'))} <select id="hint-sort">${options}</select></label>`
     + `<div id="hint-table-box">${hintTableHTML(data, sortPrice)}</div></section>`;
 }

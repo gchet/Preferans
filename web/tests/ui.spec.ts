@@ -80,7 +80,7 @@ test('about panel opens from the brand and shows version and copyright', async (
   await expect(page.locator('#panel .about-version')).toContainText(/\d|dev/);
 });
 
-test('city name in the header opens the play-or-raspasy hint, sorted by the chosen price', async ({page}) => {
+test('city name in the header opens the play-or-raspasy hint, sorted by the clicked column', async ({page}) => {
   await page.goto(url);
   // Both lines under the city name open the hint; the brand itself still opens the version panel.
   await expect(page.locator('#brand .brand-sub')).toBeVisible();
@@ -93,7 +93,8 @@ test('city name in the header opens the play-or-raspasy hint, sorted by the chos
   await expect(table.locator('tbody tr.hint-set')).toHaveCount(6);
   await expect(table.locator('tbody tr.hint-exit')).toHaveCount(2);
   // Without any raspasy before, the table is sorted by the price 2, which the combo box shows.
-  await expect(page.locator('#hint-sort')).toHaveValue('2');
+  await expect(page.locator('#hint-sort')).toHaveCount(0);
+  await expect(table.locator('thead th[aria-sort="descending"]')).toHaveAttribute('data-hint-price', '2');
   await expect(table).toHaveAttribute('data-column', '0');
   // A six is offered under the price 2 only, a seven under the dearer prices only.
   await expect(table.locator('tr.hint-set[data-level="6"][data-n="1"] td').nth(0)).toHaveText('−55');
@@ -120,8 +121,9 @@ test('city name in the header opens the play-or-raspasy hint, sorted by the chos
   let state = await sorted();
   expect([...state.values].sort((a, b) => b - a)).toEqual(state.values);
   expect(state.emptyLast).toBe(true);
-  // The choice in the combo box re-sorts the table.
-  await page.locator('#hint-sort').selectOption('8');
+  // A click on a price header re-sorts the table.
+  await table.locator('thead th[data-hint-price="8"]').click();
+  await expect(table.locator('thead th[aria-sort="descending"]')).toHaveAttribute('data-hint-price', '8');
   await expect(table).toHaveAttribute('data-column', '2');
   state = await sorted();
   expect([...state.values].sort((a, b) => b - a)).toEqual(state.values);
@@ -150,6 +152,50 @@ test('the hint follows the number of players of the current game', async ({page}
   await expect(table).toHaveAttribute('data-players', '4');
   await expect(table.locator('tr.hint-exit[data-level="7"] td').nth(1)).toHaveText('−164');
   await expect(table.locator('tr.hint-exit[data-level="6"] td').nth(0)).toHaveText('−82');
+});
+test('the hint is sorted first by the price of the next all-pass deal', async ({page}) => {
+  await page.request.post(new URL('/api',url).href,{headers:{'X-Preferans-Token':new URL(url).hash.slice(1)},data:{action:'create',players:3,target:30,name:'Игрок',bots:true}});
+  let streak=0;
+  await page.route('**/api',async route=>{
+    if(route.request().postDataJSON().action!=='status')return route.fallback();
+    const response=await route.fetch(),body=await response.json();
+    if(body.data.view){body.data.view.passStreak=streak;body.data.view.revision=500+streak;}
+    await route.fulfill({response,json:body});
+  });
+  await page.goto(url);
+  // No raspasy: by 2; after those at 2: by 4; after those at 4 or at 8: by 8.
+  for(const [count,price] of [[0,'2'],[1,'4'],[2,'8'],[3,'8']] as const){
+    streak=count;
+    // The page has to poll the status twice, so that a view with the new streak is surely the one it holds.
+    for(let n=0;n<2;n++)await page.waitForResponse(r=>r.url().endsWith('/api')&&r.request().postDataJSON()?.action==='status');
+    await page.locator('#brand .brand-sub').click();
+    await expect(page.locator('#panel .hint-table thead th[aria-sort="descending"]')).toHaveAttribute('data-hint-price',price);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#panel')).not.toBeVisible();
+  }
+});
+test('every player to move shows the seconds spent thinking over the move', async ({page}) => {
+  await page.request.post(new URL('/api',url).href,{headers:{'X-Preferans-Token':new URL(url).hash.slice(1)},data:{action:'create',players:3,target:30,name:'Игрок',bots:true}});
+  let actor=1;
+  await page.route('**/api',async route=>{
+    if(route.request().postDataJSON().action!=='status')return route.fallback();
+    const response=await route.fetch(),body=await response.json(),v=body.data.view;
+    Object.assign(v,{stage:'auction',revision:300+actor,round:1,allPass:false,passStreak:0,actor,turn:0,hand:[],actions:actor===0?['bid','pass']:[],taken:[0,0,0],trick:[],trickNo:0,botThinking:undefined});
+    await route.fulfill({response,json:body});
+  });
+  await page.goto(url);
+  // Another seat (a bot as well as a human one) counts the seconds beside its name.
+  const other=page.locator('.player[data-seat="1"] .bot-thinking');
+  await expect(other).toHaveCount(1);
+  await expect(other.locator('span')).toHaveText(/^\d+ с$/);
+  const first=await other.locator('span').textContent();
+  await expect(other.locator('span')).not.toHaveText(first!);
+  await expect(page.locator('.bot-thinking')).toHaveCount(1);
+  // The timer follows the move: it restarts for the seat that is to move now, and so for the player himself.
+  actor=0;
+  await expect(page.locator('.hand-label .bot-thinking')).toHaveCount(1);
+  await expect(page.locator('.player .bot-thinking')).toHaveCount(0);
+  await expect(page.locator('.hand-label .bot-thinking span')).toHaveText(/^[0-2] с$/);
 });
 test.describe('local offline interface',()=>{
   test.use({hasTouch:true,isMobile:true});

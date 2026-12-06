@@ -150,15 +150,10 @@ jobs:
           CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/Preferans.apk | grep -i 'SHA-256 digest' | head -1)"
           echo "$CERT"
           echo "$CERT" | grep -qi "$ANDROID_CERT_SHA256" || { echo "Подпись APK не совпадает с ожидаемой ($ANDROID_CERT_SHA256). Проверьте секрет DEBUG_KEYSTORE_B64."; exit 1; }
-          printf '{\n  "versionCode": %s,\n  "versionName": "%s",\n  "apk": "Preferans.apk",\n  "aiEnabled": false\n}\n' \
-            "$VERSION_CODE" "$VERSION_NAME" > dist/version.json
-          cat dist/version.json
       - uses: actions/upload-artifact@v5
         with:
           name: android
-          path: |
-            dist/Preferans.apk
-            dist/version.json
+          path: dist/Preferans.apk
           if-no-files-found: error
 
   release:
@@ -182,9 +177,9 @@ jobs:
           cp LICENSE THIRD_PARTY_NOTICES.md out/
           (cd docs/licenses && zip -qr ../../out/third-party-licenses.zip .)
           cd out
-          sha256sum Preferans.exe Preferans.apk version.json LICENSE THIRD_PARTY_NOTICES.md third-party-licenses.zip > SHA256SUMS.txt
+          sha256sum Preferans.exe Preferans.apk LICENSE THIRD_PARTY_NOTICES.md third-party-licenses.zip > SHA256SUMS.txt
           NOTES="$(git -C .. tag -l --format='%(contents)' "$TAG")"
           [ -n "$NOTES" ] || NOTES="Версия $TAG для Windows и Android."
           printf '%s\n\nWindows: Preferans.exe (требуется WebView2 Runtime).\nAndroid: Preferans.apk (Android 8+, ARM64; прямая установка).\n' "$NOTES" > notes.md
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes-file notes.md \
-            Preferans.exe Preferans.apk version.json LICENSE THIRD_PARTY_NOTICES.md third-party-licenses.zip SHA256SUMS.txt
+            Preferans.exe Preferans.apk LICENSE THIRD_PARTY_NOTICES.md third-party-licenses.zip SHA256SUMS.txt

@@ -110,7 +110,7 @@ try {
 
     $packageDir = Join-Path $projectRoot ".build/releases/$Tag"
     $null = New-Item -ItemType Directory -Force -Path $packageDir
-    $files = @('Preferans.exe','Preferans.apk','version.json')
+    $files = @('Preferans.exe','Preferans.apk')
     foreach ($name in $files) {
         $source = Join-Path $projectRoot "dist/$name"
         if (!(Test-Path -LiteralPath $source -PathType Leaf) -or (Get-Item -LiteralPath $source).Length -eq 0) { throw "Нет готового файла $name" }
@@ -145,7 +145,6 @@ try {
 
 - **Preferans.exe** — Windows x64. Требуется Microsoft Edge WebView2 Runtime.
 - **Preferans.apk** — Android 8 и новее, ARM64. Разрешите установку из выбранного браузера или файлового менеджера.
-- **version.json** — служебный файл выпуска: версия и код APK.
 - **SHA256SUMS.txt** — контрольные суммы файлов.
 
 Для доступа примите приглашение владельца и войдите в свой аккаунт GitHub.

@@ -23,7 +23,7 @@ pwsh ./scripts/Publish-Release.ps1 -Repository <владелец>/<приват�
 
 Флаг ИИ по умолчанию `Off`. При необходимости его можно задать явно через `-AI`.
 Версия Android берётся из тега, `versionCode` автоматически увеличивается.
-Готовые вложения: `Preferans.exe`, `Preferans.apk`, `version.json`, лицензии и
+Готовые вложения: `Preferans.exe`, `Preferans.apk`, лицензии и
 `SHA256SUMS.txt`. Существующий релиз скрипт не перезаписывает.
 
 ## Публичные исходники
@@ -77,7 +77,7 @@ Workflow `.github/workflows/release.yml` собирает приложения �
   (потоки POSIX, статическая линковка, без лишних DLL; без встроенного ИИ — тег `noai`).
   Шаг проверяет подсистему Windows GUI и отсутствие зависимостей от `libstdc++`,
   `libgcc` и `libwinpthread`.
-- Android: `Preferans.apk` (ARM64, `versionCode` — время коммита тега) и `version.json`.
+- Android: `Preferans.apk` (ARM64, `versionCode` — время коммита тега).
 - Во вложения Release добавляются `LICENSE`, `THIRD_PARTY_NOTICES.md`,
   `third-party-licenses.zip` и `SHA256SUMS.txt`; описание берётся из аннотации тега.
 - Сборка публичная: `config/local/build.json` пустой, личные адреса в неё не попадают.
@@ -85,6 +85,6 @@ Workflow `.github/workflows/release.yml` собирает приложения �
   постоянного ключа (например, `~/.android/debug.keystore`) в секрет репозитория
   `DEBUG_KEYSTORE_B64`. Без секрета workflow выдаёт предупреждение, а APK подписывается
   одноразовым ключом.
-- Номер версии лежит в файле `VERSION` (сейчас 2.0.27): `build.ps1` берёт его, если не задан `-VersionName`,
+- Номер версии лежит в файле `VERSION` (сейчас 2.0.28): `build.ps1` берёт его, если не задан `-VersionName`,
   а workflow проверяет, что тег (`vX.Y.Z`) совпадает с ним.
 - Локально MinGW-w64 подключается параметром `-Mingw <каталог bin>` скрипта `build.ps1` (или `tools.mingw` в `project.local.json`).

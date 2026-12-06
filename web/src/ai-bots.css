@@ -28,3 +28,6 @@
 .bot-model-icon:disabled { opacity: .65; }
 .bot-thinking { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; font-size: 12px; font-weight: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bot-thinking svg { width: 15px; height: 18px; }
+/* Beside my own name the timer stays as small as possible: the player area must not grow. */
+.hand-label .bot-thinking { margin-left: 4px; font-size: 11px; }
+.hand-label .bot-thinking svg { display: none; }
