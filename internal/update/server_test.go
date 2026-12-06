@@ -1,23 +1,14 @@
 package update
 
 import (
-	"encoding/json"
+	"io"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
-func TestServerServesManifestAndAPKOnly(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "version.json"), []byte(`{"versionCode":2,"versionName":"0.1.2","apk":"Preferans.apk"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "Preferans.apk"), []byte("apk-data"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := StartOn(dir, "127.0.0.1", 0)
+func TestServerCarriesOnlyAITransfer(t *testing.T) {
+	s, err := StartOn("127.0.0.1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,32 +17,33 @@ func TestServerServesManifestAndAPKOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := net.JoinHostPort("127.0.0.1", port)
+	base := "http://" + net.JoinHostPort("127.0.0.1", port)
 
-	// Dial loopback instead of the wildcard address returned by the listener.
-	for _, path := range []string{"/version.json", "/Preferans.apk", "/secret.txt"} {
-		resp, err := http.Get("http://" + addr + path)
+	get := func(path string) (int, string) {
+		resp, err := http.Get(base + path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
-		if path == "/secret.txt" {
-			if resp.StatusCode != http.StatusNotFound {
-				t.Fatalf("secret status: %d", resp.StatusCode)
-			}
-		} else if resp.StatusCode != http.StatusOK {
-			t.Fatalf("%s status: %d", path, resp.StatusCode)
-		}
-		if resp.Header.Get("Access-Control-Allow-Origin") != "*" {
-			t.Fatalf("missing CORS header for %s", path)
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	// Update files are not served any more: updates come from GitHub Releases.
+	for _, path := range []string{"/version.json", "/Preferans.apk", "/secret.txt", "/"} {
+		if status, _ := get(path); status != http.StatusNotFound {
+			t.Fatalf("%s status: %d", path, status)
 		}
 	}
-	var m manifest
-	b, err := os.ReadFile(filepath.Join(dir, "version.json"))
-	if err != nil {
-		t.Fatal(err)
+	// No transfer is registered yet.
+	if status, _ := get("/ai-transfer/abc"); status != http.StatusNotFound {
+		t.Fatalf("ai-transfer without a handler: %d", status)
 	}
-	if err := json.Unmarshal(b, &m); err != nil || m.APK != "Preferans.apk" {
-		t.Fatal("bad test manifest")
+	s.SetAITransfer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("transfer")) }))
+	if status, body := get("/ai-transfer/abc"); status != http.StatusOK || body != "transfer" {
+		t.Fatalf("ai-transfer: %d %q", status, body)
+	}
+	if _, err := StartOn("127.0.0.1", 70000); err == nil {
+		t.Fatal("invalid port accepted")
 	}
 }

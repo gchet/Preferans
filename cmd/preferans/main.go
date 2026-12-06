@@ -27,7 +27,7 @@ func main() {
 	var logPath string
 	flag.StringVar(&logPath, "c", "", "Path to append-only diagnostic log")
 	flag.StringVar(&logPath, "config", "", "Path to append-only diagnostic log")
-	updatePort := flag.Int("update-port", 8787, "LAN port for Android update files")
+	updatePort := flag.Int("update-port", 8787, "LAN port for AI model transfer to other devices")
 	flag.Parse()
 	if *buildInfo {
 		fmt.Printf("{\"aiEnabled\":%t}\n", config.AIEnabled)
@@ -68,13 +68,7 @@ func main() {
 	defer stop()
 	var updateServer *update.Server
 	if *updatePort >= 0 {
-		updateRoot := filepath.Dir(os.Args[0])
-		if executable, e := os.Executable(); e == nil {
-			updateRoot = filepath.Dir(executable)
-		} else {
-			log.Printf(locales.Text("go.cmd.preferans.main.text001"), e, updateRoot)
-		}
-		if updateServer, e = update.Start(updateRoot, *updatePort); e != nil {
+		if updateServer, e = update.Start(*updatePort); e != nil {
 			log.Printf(locales.Text("go.cmd.preferans.main.text002"), e)
 		} else {
 			updateServer.SetAITransfer(a.AITransferHandler())
