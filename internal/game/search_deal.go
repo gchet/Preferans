@@ -1,8 +1,10 @@
 package game
 
 import (
+	"math"
 	"math/bits"
 	"math/rand"
+	"sort"
 )
 
 type searchSampler struct {
@@ -12,6 +14,10 @@ type searchSampler struct {
 	allowed     [32]uint8
 	unknown     []Card
 	talonSlots  []int
+	// playedBy holds the cards each seat has played so far, to rebuild the declarer's whole
+	// hand for the plausibility weights; discardKnown tells that the discard is not hidden.
+	playedBy     [4]uint32
+	discardKnown bool
 }
 
 func cardMask(cards []Card) uint32 {
@@ -59,8 +65,18 @@ func newSearchSampler(situation BotSituation) (*searchSampler, bool) {
 			used |= cardMask([]Card{play.Card})
 		}
 	}
+	for _, trick := range situation.PlayedTricks {
+		for _, play := range trick {
+			if play.Seat >= 0 && play.Seat < 4 {
+				d.playedBy[play.Seat] |= cardMask([]Card{play.Card})
+			}
+		}
+	}
 	for _, play := range v.Trick {
 		used |= cardMask([]Card{play.Card})
+		if play.Seat >= 0 && play.Seat < 4 {
+			d.playedBy[play.Seat] |= cardMask([]Card{play.Card})
+		}
 	}
 	// The deciding hand and any genuinely visible/control hand are fixed.
 	for seat, player := range v.Players {
@@ -102,6 +118,7 @@ func newSearchSampler(situation BotSituation) (*searchSampler, bool) {
 		}
 		used |= discarded
 		d.capacity[5] = 2 - bits.OnesCount32(discarded)
+		d.discardKnown = d.capacity[5] == 0
 	}
 	tracker := cardMask(v.MisereCards)
 	talon := cardMask(v.Talon)
@@ -184,7 +201,16 @@ func (d *searchSampler) completionCount(index int, capacity [6]int) float64 {
 }
 
 func (d *searchSampler) sample(rng *rand.Rand) (searchPosition, bool) {
-	p := d.base
+	allocated, ok := d.sampleAlloc(rng)
+	if !ok {
+		return d.base, false
+	}
+	// Two unseen talon cards are led in either order with equal chance.
+	return d.build(allocated, len(d.talonSlots) == 2 && rng.Intn(2) == 1), true
+}
+
+// sampleAlloc deals the unknown cards at random among the slots that can still take them.
+func (d *searchSampler) sampleAlloc(rng *rand.Rand) ([6]uint32, bool) {
 	if d.completions == nil {
 		d.completions = map[uint32]float64{}
 	}
@@ -193,7 +219,7 @@ func (d *searchSampler) sample(rng *rand.Rand) (searchPosition, bool) {
 	for index, card := range d.unknown {
 		total := d.completionCount(index, capacity)
 		if total == 0 {
-			return p, false
+			return [6]uint32{}, false
 		}
 		choice := rng.Float64() * total
 		selected := -1
@@ -214,19 +240,189 @@ func (d *searchSampler) sample(rng *rand.Rand) (searchPosition, bool) {
 			choice -= weight
 		}
 		if selected < 0 {
-			return p, false
+			return [6]uint32{}, false
 		}
 		capacity[selected]--
 		allocated[selected] |= uint32(1) << card
 	}
+	return allocated, true
+}
+
+// build is the position with the unknown cards dealt as allocated says. The unseen talon
+// cards of an all-pass deal go to the talon slots lowest first, or highest first if reversed.
+func (d *searchSampler) build(allocated [6]uint32, reversed bool) searchPosition {
+	p := d.base
 	for seat := 0; seat < 4; seat++ {
 		p.hands[seat] |= allocated[seat]
 	}
 	unseen := allocated[4]
-	for _, index := range d.talonSlots {
-		card := Card(bits.TrailingZeros32(unseen))
+	for i, index := range d.talonSlots {
+		var card Card
+		if reversed && i == 0 && len(d.talonSlots) == 2 {
+			card = Card(31 - bits.LeadingZeros32(unseen))
+		} else {
+			card = Card(bits.TrailingZeros32(unseen))
+		}
 		unseen &^= uint32(1) << card
 		p.talon[index] = card
 	}
-	return p, true
+	return p
+}
+
+// weighs tells whether the plausibility weights apply: the declarer's hand or discard is
+// hidden in a suit or no-trump contract played after the talon, and a weight is asked for.
+func (d *searchSampler) weighs(opt SearchOptions) bool {
+	if opt.Belief <= 0 && opt.DiscardBeta <= 0 {
+		return false
+	}
+	c := d.base.contract
+	if d.base.allPass || d.base.declarer < 0 || c.Misere || c.Suit < 0 || c.Suit > 4 {
+		return false
+	}
+	return d.capacity[d.base.declarer] > 0 || (d.capacity[5] > 0 && !c.NoTalon)
+}
+
+// weight says how plausible a deal is, given that the declarer bid and played the contract:
+//
+//   - the declarer's whole hand (what is left and what was played) should be worth about
+//     the contract: a hand far weaker or stronger than the bid is unlikely (Belief is the
+//     width of that fit in tricks);
+//   - the two discarded cards were chosen by the declarer, who keeps the stronger hand:
+//     among the pairs that could have been discarded from the twelve cards, the more a pair
+//     leaves the hand worth, the likelier it is (DiscardBeta is how sharply; the weight is
+//     the probability of the actual pair among all pairs, times their number).
+//
+// The deals are drawn uniformly, so a deal that is weighed 1 stands for a typical one.
+func (d *searchSampler) weight(allocated [6]uint32, opt SearchOptions) float64 {
+	declarer := d.base.declarer
+	c := d.base.contract
+	final := d.base.hands[declarer] | allocated[declarer] | d.playedBy[declarer]
+	cards := simCards(final)
+	tricks := handTricks(cards, c.Suit)
+	w := 1.0
+	if opt.Belief > 0 {
+		gap := tricks - float64(c.Level)
+		w = math.Exp(-gap * gap / (2 * opt.Belief * opt.Belief))
+	}
+	if opt.DiscardBeta > 0 && !d.discardKnown && !c.NoTalon && bits.OnesCount32(allocated[5]) == 2 {
+		all := simCards(final | allocated[5])
+		hand := make([]Card, 0, len(all))
+		sum, pairs := 0.0, 0
+		for i := 0; i < len(all); i++ {
+			for j := i + 1; j < len(all); j++ {
+				hand = hand[:0]
+				for k, card := range all {
+					if k != i && k != j {
+						hand = append(hand, card)
+					}
+				}
+				sum += math.Exp(opt.DiscardBeta * (handTricks(hand, c.Suit) - tricks))
+				pairs++
+			}
+		}
+		// exp(beta*(tricks(kept) - tricks(kept))) = 1 for the actual pair, so its probability
+		// among the pairs is 1/sum, and the weight against a uniform pair is pairs/sum.
+		w *= float64(pairs) / sum
+	}
+	return w
+}
+
+// enumerate lists every deal of the unknown cards consistent with what is known, each
+// exactly once (both orders of two unseen talon cards), when there are at most limit of
+// them; otherwise it reports false and the caller samples. The deals are equally likely
+// unless plausibility weights are asked for, and then their weighted average is the exact
+// expectation that sampling only estimates. Deals come most plausible first when weighted;
+// otherwise shuffled, so that a search cut short by the clock still sees an unbiased part.
+func (d *searchSampler) enumerate(limit int, rng *rand.Rand, opt SearchOptions) ([]searchPosition, []float64, bool) {
+	if d.completions == nil {
+		d.completions = map[uint32]float64{}
+	}
+	total := d.completionCount(0, d.capacity)
+	orders := 1
+	if len(d.talonSlots) == 2 {
+		orders = 2
+	}
+	if total == 0 || total*float64(orders) > float64(limit) {
+		return nil, nil, false
+	}
+	weighted := d.weighs(opt)
+	var out []searchPosition
+	var weights []float64
+	var walk func(index int, capacity [6]int, allocated [6]uint32)
+	walk = func(index int, capacity [6]int, allocated [6]uint32) {
+		if index == len(d.unknown) {
+			w := 1.0
+			if weighted {
+				w = d.weight(allocated, opt)
+			}
+			for o := 0; o < orders; o++ {
+				out = append(out, d.build(allocated, o == 1))
+				weights = append(weights, w)
+			}
+			return
+		}
+		card := d.unknown[index]
+		for slot := 0; slot < 6; slot++ {
+			if capacity[slot] == 0 || d.allowed[card]&(uint8(1)<<slot) == 0 {
+				continue
+			}
+			next := capacity
+			next[slot]--
+			if d.completionCount(index+1, next) == 0 {
+				continue
+			}
+			taken := allocated
+			taken[slot] |= uint32(1) << card
+			walk(index+1, next, taken)
+		}
+	}
+	walk(0, d.capacity, [6]uint32{})
+	order := make([]int, len(out))
+	for i := range order {
+		order[i] = i
+	}
+	if weighted {
+		sort.SliceStable(order, func(a, b int) bool { return weights[order[a]] > weights[order[b]] })
+	} else {
+		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+	}
+	positions := make([]searchPosition, len(out))
+	sorted := make([]float64, len(out))
+	for i, k := range order {
+		positions[i], sorted[i] = out[k], weights[k]
+	}
+	if !weighted {
+		sorted = nil
+	}
+	return positions, sorted, true
+}
+
+// weightedSample draws n deals with probability proportional to their plausibility: it
+// deals a pool of candidates at random and resamples the pool by weight, so that the search
+// can average the chosen deals with equal weights. It reports false when nothing is
+// plausible or no deal can be dealt, and the caller samples uniformly instead.
+func (d *searchSampler) weightedSample(n int, rng *rand.Rand, opt SearchOptions) ([]searchPosition, bool) {
+	pool := min(max(n*8, 64), 20000)
+	positions := make([]searchPosition, 0, pool)
+	cumulative := make([]float64, 0, pool)
+	sum := 0.0
+	for i := 0; i < pool; i++ {
+		allocated, ok := d.sampleAlloc(rng)
+		if !ok {
+			return nil, false
+		}
+		sum += d.weight(allocated, opt)
+		positions = append(positions, d.build(allocated, len(d.talonSlots) == 2 && rng.Intn(2) == 1))
+		cumulative = append(cumulative, sum)
+	}
+	if sum < 1e-9 {
+		return nil, false
+	}
+	chosen := make([]searchPosition, 0, n)
+	for i := 0; i < n; i++ {
+		x := rng.Float64() * sum
+		at := sort.SearchFloat64s(cumulative, x)
+		chosen = append(chosen, positions[min(at, len(positions)-1)])
+	}
+	return chosen, true
 }

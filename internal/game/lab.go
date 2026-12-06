@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand"
 	"preferans/config"
 	"time"
@@ -15,6 +16,11 @@ import (
 // LabSearch holds the card-play search settings of one policy.
 type LabSearch struct {
 	Samples, ExactCards, Msec int
+	// Enumerate, Belief and DiscardBeta are the search options of the same names.
+	Enumerate   int
+	LegacyTie   bool
+	Belief      float64
+	DiscardBeta float64
 }
 
 // LabContext is what a hook may look at when it decides. State is the
@@ -48,9 +54,12 @@ type LabPolicy struct {
 // DefaultLabSearch returns the application's current card-play settings.
 func DefaultLabSearch() LabSearch {
 	return LabSearch{
-		Samples:    config.Interface.LocalBotSearchSamples,
-		ExactCards: config.Interface.LocalBotExactCards,
-		Msec:       config.Interface.LocalBotSearchTimeMs,
+		Samples:     config.Interface.LocalBotSearchSamples,
+		ExactCards:  config.Interface.LocalBotExactCards,
+		Msec:        config.Interface.LocalBotSearchTimeMs,
+		Enumerate:   config.Interface.LocalBotEnumerateLimit,
+		Belief:      config.Interface.LocalBotBelief,
+		DiscardBeta: config.Interface.LocalBotDiscardBeta,
 	}
 }
 
@@ -111,7 +120,8 @@ func labKind(s *State) string {
 func (p LabPolicy) search(situation BotSituation, seed int64) Command {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.Search.Msec)*time.Millisecond)
 	defer cancel()
-	command, _ := SearchBotCommand(ctx, situation, SearchOptions{Samples: p.Search.Samples, ExactCards: p.Search.ExactCards, Seed: seed})
+	command, _ := SearchBotCommand(ctx, situation, SearchOptions{Samples: p.Search.Samples, ExactCards: p.Search.ExactCards, Seed: seed,
+		LegacyTie: p.Search.LegacyTie, Enumerate: p.Search.Enumerate, Belief: p.Search.Belief, DiscardBeta: p.Search.DiscardBeta})
 	return command
 }
 
@@ -321,4 +331,14 @@ func LabBidEstimates(players int, deck []Card, seed int64, top int, opt LabSim) 
 		out = append(out, LabEstimate{r.Contract, r.Value})
 	}
 	return out, simPassBaseline(context.Background(), &opt, v, seed), nil
+}
+
+// LabHandTricks is the base bot's estimate of the tricks of the hand in its best suit (a
+// no-talon estimate), used by the lab to pick strong hands for an audit.
+func LabHandTricks(hand []Card) float64 {
+	best := 0.0
+	for suit := 0; suit <= 4; suit++ {
+		best = math.Max(best, handTricks(hand, suit))
+	}
+	return best
 }

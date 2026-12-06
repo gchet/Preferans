@@ -133,3 +133,217 @@ func TestExactSearchSpeed(t *testing.T) {
 		}
 	}
 }
+
+// TestExactSearchSharedTable checks the relative-rank key: one engine, and so one table,
+// solves several sampled deals of the same decision in turn (as the bot does), and every
+// answer must equal the plain minimax on that deal. Positions that differ only in the
+// ranks already played share table entries here, so a key that confuses two positions
+// shows up as a wrong value.
+func TestExactSearchSharedTable(t *testing.T) {
+	for _, c := range ttCases {
+		s := searchTestDeal(t, c.n, c.contract)
+		situation, _ := s.BotChoices(s.Actor(), nil)
+		sampler, ok := newSearchSampler(situation)
+		if !ok {
+			t.Fatal("sampler")
+		}
+		rng := rand.New(rand.NewSource(int64(c.n)*13 + 5))
+		e := &searchEngine{ctx: context.Background(), view: situation.View}
+		for _, cards := range []int{15, 12} {
+			for i := 0; i < 6; i++ {
+				p, valid := sampler.sample(rng)
+				if !valid {
+					t.Fatal("sample")
+				}
+				for p.remaining() > cards {
+					moves := p.legal()
+					for k := rng.Intn(bits.OnesCount32(moves)); k > 0; k-- {
+						moves &= moves - 1
+					}
+					p.play(Card(bits.TrailingZeros32(moves)))
+				}
+				got, ok := e.exact(p)
+				if !ok {
+					t.Fatal("search failed")
+				}
+				ref := &searchEngine{ctx: context.Background(), view: situation.View}
+				want := referenceExact(ref, p)
+				for seat := 0; seat < c.n; seat++ {
+					if math.Abs(e.objective(got, seat)-ref.objective(want, seat)) > 1e-9 {
+						t.Fatalf("n=%d contract=%+v cards=%d sample=%d seat=%d: got %v want %v", c.n, c.contract, cards, i, seat, got, want)
+					}
+				}
+			}
+		}
+		e.release()
+	}
+}
+
+// TestSamplerEnumerate checks that the listed deals are exactly the consistent ones: as
+// many as the completion count says, all different, each dealing every unknown card once.
+func TestSamplerEnumerate(t *testing.T) {
+	checked := 0
+	defer func() { t.Logf("%d decisions listed and checked", checked) }()
+	for _, c := range ttCases {
+		s := searchTestDeal(t, c.n, c.contract)
+		rng := rand.New(rand.NewSource(int64(c.n) * 29))
+		for s.Stage == "play" {
+			situation, _ := s.BotChoices(s.Actor(), nil)
+			sampler, ok := newSearchSampler(situation)
+			if ok && s.TrickNo >= 5 {
+				all, _, listed := sampler.enumerate(1<<20, rng, SearchOptions{})
+				if listed {
+					checked++
+					want := sampler.completionCount(0, sampler.capacity)
+					if len(sampler.talonSlots) == 2 {
+						want *= 2
+					}
+					if float64(len(all)) != want {
+						t.Fatalf("n=%d contract=%+v trick=%d: listed %d deals, count says %v", c.n, c.contract, s.TrickNo, len(all), want)
+					}
+					seen := map[[6]uint32]bool{}
+					var unknown uint32
+					for _, card := range sampler.unknown {
+						unknown |= uint32(1) << card
+					}
+					for _, p := range all {
+						key := [6]uint32{p.hands[0], p.hands[1], p.hands[2], p.hands[3], uint32(p.talon[0]), uint32(p.talon[1])}
+						if seen[key] {
+							t.Fatalf("n=%d contract=%+v trick=%d: a deal is listed twice", c.n, c.contract, s.TrickNo)
+						}
+						seen[key] = true
+						var dealt uint32
+						for seat := 0; seat < 4; seat++ {
+							if dealt&(p.hands[seat]&unknown) != 0 {
+								t.Fatalf("a card is dealt to two hands")
+							}
+							dealt |= p.hands[seat] & unknown
+						}
+					}
+				}
+			}
+			legal := s.LegalCards()
+			s = step(t, s, s.Actor(), "play", nil, legal[rng.Intn(len(legal))])
+			if s.Stage == "trick" {
+				s = step(t, s, 0, "collect", nil)
+			}
+		}
+	}
+}
+
+// TestSamplerWeights checks the plausibility weights of the deals a defender samples: the
+// discard weights over all the ways the twelve cards could have been split add up to one
+// probability each (their mean is 1), the most valuable kept hand weighs most, and the
+// fit of the whole hand to the contract is a gaussian in its gap to the bid.
+func TestSamplerWeights(t *testing.T) {
+	s := searchTestDeal(t, 3, &Contract{Level: 7, Suit: 3})
+	defender := (s.Declarer + 1) % 3
+	situation, _ := s.BotChoices(defender, nil)
+	sampler, ok := newSearchSampler(situation)
+	opt := SearchOptions{Belief: 0.7, DiscardBeta: 2}
+	if !ok || !sampler.weighs(opt) {
+		t.Fatal("the weights do not apply to a defender facing a hidden declarer")
+	}
+	rng := rand.New(rand.NewSource(17))
+	declarer := sampler.base.declarer
+	suit, level := sampler.base.contract.Suit, float64(sampler.base.contract.Level)
+	for i := 0; i < 20; i++ {
+		allocated, ok := sampler.sampleAlloc(rng)
+		if !ok {
+			t.Fatal("sample")
+		}
+		twelve := allocated[declarer] | allocated[5]
+		cards := simCards(twelve)
+		sum, best, bestTricks := 0.0, 0.0, -1.0
+		pairs := 0
+		for a := 0; a < len(cards); a++ {
+			for b := a + 1; b < len(cards); b++ {
+				split := allocated
+				split[5] = uint32(1)<<cards[a] | uint32(1)<<cards[b]
+				split[declarer] = twelve &^ split[5]
+				w := sampler.weight(split, SearchOptions{DiscardBeta: 2})
+				kept := handTricks(simCards(split[declarer]), suit)
+				if kept > bestTricks {
+					bestTricks, best = kept, w
+				}
+				if w <= 0 {
+					t.Fatalf("a split has weight %v", w)
+				}
+				sum += w
+				pairs++
+			}
+		}
+		if mean := sum / float64(pairs); math.Abs(mean-1) > 1e-9 {
+			t.Fatalf("discard weights over the %d splits average %v, want 1", pairs, mean)
+		}
+		for a := 0; a < len(cards); a++ {
+			for b := a + 1; b < len(cards); b++ {
+				split := allocated
+				split[5] = uint32(1)<<cards[a] | uint32(1)<<cards[b]
+				split[declarer] = twelve &^ split[5]
+				if w := sampler.weight(split, SearchOptions{DiscardBeta: 2}); w > best+1e-9 && handTricks(simCards(split[declarer]), suit) < bestTricks-1e-9 {
+					t.Fatalf("a split that keeps a weaker hand (%.3f tricks) weighs %v, more than the strongest hand's (%.3f tricks) %v; base hand %b played %b", handTricks(simCards(split[declarer]), suit), w, bestTricks, best, sampler.base.hands[declarer], sampler.playedBy[declarer])
+				}
+			}
+		}
+		gap := handTricks(simCards(allocated[declarer]), suit) - level
+		if want := math.Exp(-gap * gap / (2 * 0.7 * 0.7)); math.Abs(sampler.weight(allocated, SearchOptions{Belief: 0.7})-want) > 1e-9 {
+			t.Fatalf("fit weight %v, want %v", sampler.weight(allocated, SearchOptions{Belief: 0.7}), want)
+		}
+	}
+	chosen, ok := sampler.weightedSample(50, rng, opt)
+	if !ok || len(chosen) != 50 {
+		t.Fatal("weighted sample")
+	}
+}
+
+// TestSearchPrefersTieBreak checks how equally valued moves are chosen between: low to win
+// tricks, high dumps and low leads to lose them.
+func TestSearchPrefersTieBreak(t *testing.T) {
+	c := func(suit, rank int) Card { return Card(suit*8 + rank) }
+	prefers := func(v View, a, b Card) bool { return searchPrefers(v, a, b, false) }
+	allPass := View{AllPass: true, Trick: []Play{{Seat: 0, Card: c(0, 3)}, {Seat: 1, Card: c(0, 5)}}}
+	// void in the lead suit: the ace of another suit is dumped, not the seven
+	if !prefers(allPass, c(1, 7), c(2, 0)) || prefers(allPass, c(2, 0), c(1, 7)) {
+		t.Fatal("all-pass, void: the higher card should be dumped")
+	}
+	// following: the highest card that does not take the trick (the nine lies under the jack)
+	if !prefers(allPass, c(0, 4), c(0, 0)) || prefers(allPass, c(0, 0), c(0, 4)) {
+		t.Fatal("all-pass, following under: the higher safe card should go")
+	}
+	// a card that takes the trick loses to one that does not
+	if !prefers(allPass, c(0, 0), c(0, 6)) || prefers(allPass, c(0, 6), c(0, 0)) {
+		t.Fatal("all-pass: a card that does not take the trick should be preferred")
+	}
+	// all take the trick: the lowest
+	if !prefers(allPass, c(0, 6), c(0, 7)) {
+		t.Fatal("all-pass, every card takes the trick: the lowest should go")
+	}
+	// leading to lose tricks: the lowest
+	lead := View{AllPass: true}
+	if !prefers(lead, c(0, 0), c(1, 7)) || prefers(lead, c(1, 7), c(0, 0)) {
+		t.Fatal("all-pass, leading: the lowest card should lead")
+	}
+	// a contract keeps the old habit
+	contract := View{Contract: &Contract{Level: 6, Suit: 0}, Declarer: 0, Turn: 0, Trick: []Play{{Seat: 1, Card: c(1, 3)}}}
+	if !prefers(contract, c(1, 0), c(1, 6)) || prefers(contract, c(1, 6), c(1, 0)) {
+		t.Fatal("contract, following: play low")
+	}
+	if !prefers(View{Contract: &Contract{Level: 6, Suit: 0}}, c(0, 7), c(0, 6)) {
+		t.Fatal("contract, leading: the top of a sequence")
+	}
+	// a misere declarer loses tricks like an all-pass player
+	misere := View{Contract: &Contract{Misere: true, Suit: 4}, Declarer: 0, Turn: 0, Trick: []Play{{Seat: 1, Card: c(0, 3)}}}
+	if !prefers(misere, c(1, 7), c(2, 0)) {
+		t.Fatal("misere declarer, void: the higher card should be dumped")
+	}
+	// ... but a misere defender wants tricks
+	misere.Turn = 1
+	if !prefers(misere, c(2, 0), c(1, 7)) {
+		t.Fatal("misere defender: play low")
+	}
+	// the old habit, kept for comparisons: low when following, even in all-pass deals
+	if !searchPrefers(allPass, c(1, 0), c(1, 7), true) || searchPrefers(allPass, c(1, 7), c(1, 0), true) {
+		t.Fatal("legacy tie-break: play low")
+	}
+}

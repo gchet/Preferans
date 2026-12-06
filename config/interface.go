@@ -11,23 +11,26 @@ var interfaceJSON []byte
 
 // Timings are shared with WebUI and embedded in both native builds.
 var Interface struct {
-	LocalBotSearchTimeMs       int    `json:"localBotSearchTimeMs"`
-	LocalBotSearchSamples      int    `json:"localBotSearchSamples"`
-	LocalBotExactCards         int    `json:"localBotExactCards"`
-	LocalBotExactCardsLimit    int    `json:"localBotExactCardsLimit"`
-	LocalBotSimSamples         int    `json:"localBotSimSamples"`
-	RoomRequestTimeoutMs       int    `json:"roomRequestTimeoutMs"`
-	RoomPollIntervalMs         int    `json:"roomPollIntervalMs"`
-	PartyCatalogIntervalMs     int    `json:"partyCatalogIntervalMs"`
-	RoomOnlineTimeoutMs        int    `json:"roomOnlineTimeoutMs"`
-	HeartbeatIntervalMs        int    `json:"heartbeatIntervalMs"`
-	ConnectionSilenceTimeoutMs int    `json:"connectionSilenceTimeoutMs"`
-	ExitNoticeTimeoutMs        int    `json:"exitNoticeTimeoutMs"`
-	ReconnectRetryMs           int    `json:"reconnectRetryMs"`
-	HandshakeRetryMs           int    `json:"handshakeRetryMs"`
-	AnswerRetryMs              int    `json:"answerRetryMs"`
-	BotTickIntervalMs          int    `json:"botTickIntervalMs"`
-	NextTrickDelayMs           int    `json:"nextTrickDelayMs"`
+	LocalBotSearchTimeMs       int     `json:"localBotSearchTimeMs"`
+	LocalBotSearchSamples      int     `json:"localBotSearchSamples"`
+	LocalBotExactCards         int     `json:"localBotExactCards"`
+	LocalBotExactCardsLimit    int     `json:"localBotExactCardsLimit"`
+	LocalBotSimSamples         int     `json:"localBotSimSamples"`
+	LocalBotEnumerateLimit     int     `json:"localBotEnumerateLimit"`
+	LocalBotBelief             float64 `json:"localBotBelief"`
+	LocalBotDiscardBeta        float64 `json:"localBotDiscardBeta"`
+	RoomRequestTimeoutMs       int     `json:"roomRequestTimeoutMs"`
+	RoomPollIntervalMs         int     `json:"roomPollIntervalMs"`
+	PartyCatalogIntervalMs     int     `json:"partyCatalogIntervalMs"`
+	RoomOnlineTimeoutMs        int     `json:"roomOnlineTimeoutMs"`
+	HeartbeatIntervalMs        int     `json:"heartbeatIntervalMs"`
+	ConnectionSilenceTimeoutMs int     `json:"connectionSilenceTimeoutMs"`
+	ExitNoticeTimeoutMs        int     `json:"exitNoticeTimeoutMs"`
+	ReconnectRetryMs           int     `json:"reconnectRetryMs"`
+	HandshakeRetryMs           int     `json:"handshakeRetryMs"`
+	AnswerRetryMs              int     `json:"answerRetryMs"`
+	BotTickIntervalMs          int     `json:"botTickIntervalMs"`
+	NextTrickDelayMs           int     `json:"nextTrickDelayMs"`
 }
 
 func init() {

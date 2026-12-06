@@ -267,12 +267,32 @@ func simBeliefWeight(opt *SimOptions, hand []Card, c Contract) float64 {
 // discard with the final contract by simulation. The bool is false when the
 // stage is not covered (misere keeps the application's rules), when the context
 // ends first, or when simulation has nothing better than the default bot; the
-// caller then uses BotCommand. The int is the number of samples evaluated.
+// caller then uses BotCommand. The int is the number of samples evaluated. The
+// bots of the deal pass when asked to whist; simBotCommand takes the other case.
 func SimBotCommand(ctx context.Context, v View, seed int64, samples int) (Command, int, bool) {
+	return simBotCommand(ctx, v, seed, samples, false)
+}
+
+// simBotCommand is SimBotCommand for bots that whist (ownWhist) or pass on whists.
+func simBotCommand(ctx context.Context, v View, seed int64, samples int, ownWhist bool) (Command, int, bool) {
 	opt := DefaultSimOptions()
-	// The lab found the penalty for passing with several aces worth +0,095 ± 0,039 points a
-	// deal (3000 deals); twice the penalty over-bids and loses it again.
-	opt.PassAces = 1
+	// Passing is valued by simulating the all-pass deal of the concrete hand instead of the
+	// table by aces (the table was worth +0.095 points a deal over a bare pass; the simulation
+	// with the level calibration below beat the table by +0.192 +- 0.074 points a deal over
+	// 1000 deals, botlab eval passsim-bias).
+	opt.PassSim = 1
+	// The simulation values a contract as if both defenders whisted. Against bots that pass on
+	// whists it undervalues contracts of level 8 and above by about six points (audits
+	// bid-strong1 and bid-strong2 of 300 strong hands each: +6.65 and +5.96 at level 8; +3.03 at
+	// level 9 from seven options), and adding 6 and 3 gained +0.345 +- 0.062 points per strong
+	// hand on hands that did not take part in the fitting. Levels 6, 7 and 10 stay as simulated:
+	// their fits were not stable. Against bots that whist the simulation is right (audit
+	// bid-whist1: -0.06 +- 0.25 at level 8) and the same biases lose 0.548 +- 0.086 points per
+	// strong hand, so they are used only when the bots pass.
+	if !ownWhist {
+		opt.LevelBias[2] = 6
+		opt.LevelBias[3] = 3
+	}
 	if samples > 0 {
 		opt.Samples = samples
 	}

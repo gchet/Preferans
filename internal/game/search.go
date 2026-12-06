@@ -19,6 +19,18 @@ type SearchOptions struct {
 	// OwnWhist lets the bot decide whist or pass in the defence stage by simulation
 	// instead of always passing.
 	OwnWhist bool
+	// Belief and DiscardBeta weigh the sampled deals by how plausible the declarer's hand
+	// and discard are (see searchSampler.weight): the width in tricks of the fit of the whole
+	// hand to the contract, and how sharply the declarer is assumed to keep the stronger
+	// hand. Zero leaves the deals equally likely.
+	Belief      float64
+	DiscardBeta float64
+	// Enumerate is the largest number of deals listed and all searched, when the unknown
+	// cards allow so few; above Samples it lets the late game be solved over every deal.
+	Enumerate int
+	// LegacyTie restores the old choice between equally valued moves (always low, lead the
+	// top), to measure the new one against it.
+	LegacyTie bool
 }
 type SearchStats struct {
 	Samples int
@@ -47,7 +59,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 		}
 	}
 	if v.Stage != "play" && options.SimSamples > 0 {
-		if simulated, samples, ok := SimBotCommand(ctx, v, options.Seed, options.SimSamples); ok {
+		if simulated, samples, ok := simBotCommand(ctx, v, options.Seed, options.SimSamples, options.OwnWhist); ok {
 			stats.Samples = samples
 			stats.Elapsed = time.Since(start)
 			return simulated, stats
@@ -68,9 +80,26 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	totals := make([]float64, len(v.Legal))
 	search := searchEngine{ctx: ctx, options: options, rng: rng, view: v}
 	defer search.release()
-	for stats.Samples < options.Samples && ctx.Err() == nil {
-		position, valid := sampler.sample(rng)
-		if !valid {
+	// With few unknown cards the deals can be listed: every one is searched once and the
+	// choice rests on the exact average instead of on a sample of it.
+	all, weights, listed := sampler.enumerate(max(options.Samples, options.Enumerate), rng, options)
+	if !listed && sampler.weighs(options) {
+		all, listed = sampler.weightedSample(options.Samples, rng, options)
+	}
+	target := options.Samples
+	if listed {
+		target = len(all)
+	}
+	for stats.Samples < target && ctx.Err() == nil {
+		var position searchPosition
+		valid := true
+		weight := 1.0
+		if listed {
+			position = all[stats.Samples]
+			if weights != nil {
+				weight = weights[stats.Samples]
+			}
+		} else if position, valid = sampler.sample(rng); !valid {
 			break
 		}
 		legal := position.legal()
@@ -107,21 +136,17 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 			break
 		}
 		for i, value := range values {
-			totals[i] += value
+			totals[i] += weight * value
 		}
 		stats.Samples++
 	}
 	if stats.Samples > 0 {
-		leading := len(v.Trick) == 0
 		best := 0
 		for i := 1; i < len(totals); i++ {
 			if totals[i] > totals[best]+1e-9 {
 				best = i
-			} else if math.Abs(totals[i]-totals[best]) < 1e-9 {
-				// Equal value: lead the top of a sequence, otherwise play low.
-				if (leading && v.Legal[i].Rank() > v.Legal[best].Rank()) || (!leading && v.Legal[i].Rank() < v.Legal[best].Rank()) {
-					best = i
-				}
+			} else if math.Abs(totals[i]-totals[best]) < 1e-9 && searchPrefers(v, v.Legal[i], v.Legal[best], options.LegacyTie) {
+				best = i
 			}
 		}
 		command.Cards = []Card{v.Legal[best]}
@@ -419,4 +444,38 @@ func (p *searchPosition) reduceMoves(moves uint32, rep *[32]Card) uint32 {
 		}
 	}
 	return kept
+}
+
+// searchPrefers says whether card a is the better choice than card b among moves that the
+// search valued equally. The search treats every sampled deal as fully known, so many moves
+// tie, and the tie is broken by habit:
+//   - to win tricks (a contract, a defence): lead the top of a sequence, otherwise play low;
+//   - to lose tricks (all-pass deals, and the declarer of a misere): lead the lowest card;
+//     when following, prefer a card that does not take the trick, and the highest such card,
+//     since the high cards are the danger later; when void, dump the highest card; when every
+//     card takes the trick, play the lowest.
+func searchPrefers(v View, a, b Card, legacy bool) bool {
+	leading := len(v.Trick) == 0
+	loseTricks := !legacy && (v.AllPass || (v.Contract != nil && v.Contract.Misere && v.Turn == v.Declarer))
+	if !loseTricks {
+		return (leading && a.Rank() > b.Rank()) || (!leading && a.Rank() < b.Rank())
+	}
+	if leading {
+		return a.Rank() < b.Rank()
+	}
+	lead := v.Trick[0].Card.Suit()
+	top := -1
+	for _, play := range v.Trick {
+		if play.Seat >= 0 && play.Card.Suit() == lead && play.Card.Rank() > top {
+			top = play.Card.Rank()
+		}
+	}
+	takes := func(card Card) bool { return card.Suit() == lead && card.Rank() > top }
+	if takes(a) != takes(b) {
+		return !takes(a)
+	}
+	if takes(a) {
+		return a.Rank() < b.Rank()
+	}
+	return a.Rank() > b.Rank()
 }

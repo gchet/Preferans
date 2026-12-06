@@ -98,6 +98,7 @@ func runBidFit(args []string) error {
 	fs := flag.NewFlagSet("bidfit", flag.ExitOnError)
 	runs := fs.String("runs", "", "comma-separated bidaudit run names to pool")
 	dir := fs.String("dir", ".lab", "lab directory")
+	apply := fs.String("apply", "", "also judge these fixed biases on the pooled hands, e.g. bias8=6,bias9=3 (use hands that were not used to fit them)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -187,6 +188,23 @@ func runBidFit(args []string) error {
 	cv := (meanPick(odd, fitEven)*float64(len(odd)) + meanPick(even, fitOdd)*float64(len(even))) / n
 	base := meanPick(rs, zero)
 	fmt.Fprintf(&b, "\ncross-check (biases fitted on one half of the hands, judged on the other half): %+.3f, against %+.3f with no bias: %+.3f points per hand\n", cv, base, cv-base)
+	if *apply != "" {
+		var fixed [6]float64
+		for _, part := range strings.Split(*apply, ",") {
+			var level int
+			var value float64
+			if _, err := fmt.Sscanf(strings.TrimSpace(part), "bias%d=%f", &level, &value); err != nil || level < 6 || level > 10 {
+				return fmt.Errorf("bad -apply item %q, want biasN=value with N from 6 to 10", part)
+			}
+			fixed[level-5] = value
+		}
+		per := make([]float64, len(rs))
+		for i, r := range rs {
+			per[i] = pickValue(r, fixed) - pickValue(r, zero)
+		}
+		m, se := meanSE(per)
+		fmt.Fprintf(&b, "\nfixed biases %s judged on these hands: %+.3f ± %.3f points per hand against no bias (%+.3f against %+.3f)\n", *apply, m, se, meanPick(rs, fixed), meanPick(rs, zero))
+	}
 	full := fitBias(rs)
 	fmt.Fprintf(&b, "biases fitted on all hands (add to the simulated value of a contract of the level):\n")
 	for lvl := 6; lvl <= 10; lvl++ {

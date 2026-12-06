@@ -17,6 +17,16 @@ import (
 // remembered and never solved twice. The key is complete, so the table gives the
 // same values as the plain search.
 //
+// Relative ranks. Only the order of the cards still in play matters, never their
+// absolute ranks: once the eight and the nine of a suit are gone, the ten and the
+// seven beat and lose exactly as before. So the key of a position is, for each suit,
+// the sequence of owners (hand 1, 2, 3, a card on the table, the talon card still to
+// come) of the cards still in play, read from the lowest rank up, with the played
+// cards erased. Positions that differ only in which ranks were already played share
+// one entry, and so do the sampled deals of one decision, which is where most of the
+// hits come from. The move kept in an entry is relative too: the suit and the place
+// of the card among the cards in play of that suit.
+//
 // Alpha-beta. It needs the two sides to be strictly opposed: the declarer's
 // objective and the defenders' objective must be strictly decreasing functions of
 // each other over every possible final distribution of tricks. This is checked
@@ -30,7 +40,7 @@ import (
 const ttBits = 18
 
 type ttEntry struct {
-	h     [3]uint32
+	pat   [2]uint64
 	salt  uint32
 	meta  uint64
 	res   [4]float64
@@ -61,53 +71,90 @@ func (e *searchEngine) release() {
 	}
 }
 
-func (e *searchEngine) ttKey(p *searchPosition) ([3]uint32, uint64) {
-	var h [3]uint32
+// ttKey returns the canonical key of the position (see Relative ranks above), and the
+// mask of the cards in play, which turns a card into its relative place and back.
+func (e *searchEngine) ttKey(p *searchPosition) (pat [2]uint64, meta uint64, inPlay uint32) {
+	var owner [32]uint8
 	for i, seat := range p.active {
-		h[i] = p.hands[seat]
+		for m := p.hands[seat]; m != 0; m &= m - 1 {
+			owner[bits.TrailingZeros32(m)] = uint8(i + 1)
+		}
 	}
-	meta := uint64(p.taken[0]) | uint64(p.taken[1])<<4 | uint64(p.taken[2])<<8 | uint64(p.taken[3])<<12
-	meta |= uint64(p.turn)<<16 | uint64(p.trickLen)<<18
 	for i := 0; i < p.trickLen; i++ {
-		meta |= uint64(p.trick[i].Card) << (20 + 5*uint(i))
+		owner[p.trick[i].Card] = uint8(4 + i)
 	}
-	meta |= uint64(p.trickNo) << 40
-	if p.allPass && p.trickNo < 2 {
-		meta |= uint64(p.talon[0])<<44 | uint64(p.talon[1])<<49
+	if p.allPass && p.trickNo == 0 {
+		owner[p.talon[1]] = 7
 	}
-	return h, meta
+	var code [4]uint64
+	for suit := 0; suit < 4; suit++ {
+		for rank := 0; rank < 8; rank++ {
+			if o := owner[suit*8+rank]; o != 0 {
+				code[suit] = code[suit]<<3 | uint64(o)
+				inPlay |= uint32(1) << (suit*8 + rank)
+			}
+		}
+	}
+	pat[0] = code[0] | code[1]<<24
+	pat[1] = code[2] | code[3]<<24
+	meta = uint64(p.taken[0]) | uint64(p.taken[1])<<4 | uint64(p.taken[2])<<8 | uint64(p.taken[3])<<12
+	meta |= uint64(p.turn)<<16 | uint64(p.trickLen)<<18 | uint64(p.trickNo)<<21
+	return pat, meta, inPlay
 }
 
-func ttHash(h [3]uint32, meta uint64) uint64 {
-	x := uint64(h[0])*0x9E3779B97F4A7C15 ^ uint64(h[1])*0xC2B2AE3D27D4EB4F ^ uint64(h[2])*0x165667B19E3779F9 ^ meta*0x27D4EB2F165667C5
+// ttMoveCode is the relative place of a card: its suit and how many cards of that suit
+// in play are lower than it.
+func ttMoveCode(inPlay uint32, card Card) int {
+	below := inPlay >> (8 * card.Suit()) & (uint32(1)<<card.Rank() - 1)
+	return card.Suit()*8 + bits.OnesCount32(below)
+}
+
+// ttMoveCard is the card at a relative place in the position, or -1.
+func ttMoveCard(inPlay uint32, code int) int {
+	if code < 0 {
+		return -1
+	}
+	suit, k := code/8, code%8
+	b := inPlay >> (8 * suit) & 255
+	for ; k > 0 && b != 0; k-- {
+		b &= b - 1
+	}
+	if b == 0 {
+		return -1
+	}
+	return suit*8 + bits.TrailingZeros32(b)
+}
+
+func ttHash(pat [2]uint64, meta uint64) uint64 {
+	x := pat[0]*0x9E3779B97F4A7C15 ^ pat[1]*0xC2B2AE3D27D4EB4F ^ meta*0x27D4EB2F165667C5
 	x ^= x >> 31
 	x *= 0xD6E8FEB86659FD93
 	x ^= x >> 29
 	return x
 }
 
-func (e *searchEngine) ttSlot(h [3]uint32, meta uint64) int {
-	return int(ttHash(h, meta)&(1<<ttBits-1)) &^ 1
+func (e *searchEngine) ttSlot(pat [2]uint64, meta uint64) int {
+	return int(ttHash(pat, meta)&(1<<ttBits-1)) &^ 1
 }
 
 // ttGet returns a copy of the entry for the position, if any.
-func (e *searchEngine) ttGet(h [3]uint32, meta uint64) (ttEntry, bool) {
-	base := e.ttSlot(h, meta)
+func (e *searchEngine) ttGet(pat [2]uint64, meta uint64) (ttEntry, bool) {
+	base := e.ttSlot(pat, meta)
 	for i := base; i < base+2; i++ {
 		t := &e.tt.entries[i]
-		if t.flag != 0 && t.salt == e.salt && t.meta == meta && t.h == h {
+		if t.flag != 0 && t.salt == e.salt && t.meta == meta && t.pat == pat {
 			return *t, true
 		}
 	}
 	return ttEntry{}, false
 }
 
-func (e *searchEngine) ttPut(h [3]uint32, meta uint64, flag uint8, res [4]float64, move int, depth int) {
-	base := e.ttSlot(h, meta)
+func (e *searchEngine) ttPut(pat [2]uint64, meta uint64, flag uint8, res [4]float64, move int, depth int) {
+	base := e.ttSlot(pat, meta)
 	victim := base
 	for i := base; i < base+2; i++ {
 		t := &e.tt.entries[i]
-		if t.flag != 0 && t.salt == e.salt && t.meta == meta && t.h == h {
+		if t.flag != 0 && t.salt == e.salt && t.meta == meta && t.pat == pat {
 			victim = i
 			break
 		}
@@ -120,7 +167,7 @@ func (e *searchEngine) ttPut(h [3]uint32, meta uint64, flag uint8, res [4]float6
 			break
 		}
 	}
-	e.tt.entries[victim] = ttEntry{h: h, salt: e.salt, meta: meta, res: res, flag: flag, move: int8(move), depth: uint8(depth)}
+	e.tt.entries[victim] = ttEntry{pat: pat, salt: e.salt, meta: meta, res: res, flag: flag, move: int8(move), depth: uint8(depth)}
 }
 
 func (p *searchPosition) cardsLeft() int { return (10-p.trickNo)*3 - p.trickLen }
@@ -213,7 +260,7 @@ func (e *searchEngine) plain(p searchPosition) ([4]float64, bool) {
 	if p.trickNo == 10 {
 		return e.leaf(p), true
 	}
-	h, meta := e.ttKey(&p)
+	h, meta, _ := e.ttKey(&p)
 	if t, ok := e.ttGet(h, meta); ok && t.flag == ttExact {
 		return t.res, true
 	}
@@ -247,11 +294,11 @@ func (e *searchEngine) alphaBeta(p searchPosition, alpha, beta float64) (float64
 	if p.trickNo == 10 {
 		return e.uScalar[tricksIndex(&p)], true
 	}
-	h, meta := e.ttKey(&p)
+	h, meta, inPlay := e.ttKey(&p)
 	alpha0, beta0 := alpha, beta
 	hint := -1
 	if t, ok := e.ttGet(h, meta); ok {
-		hint = int(t.move)
+		hint = ttMoveCard(inPlay, int(t.move))
 		v := t.res[0]
 		switch t.flag {
 		case ttExact:
@@ -304,7 +351,11 @@ func (e *searchEngine) alphaBeta(p searchPosition, alpha, beta float64) (float64
 	} else if best >= beta0 {
 		flag = ttLower
 	}
-	e.ttPut(h, meta, flag, [4]float64{best}, bestMove, p.cardsLeft())
+	code := -1
+	if bestMove >= 0 {
+		code = ttMoveCode(inPlay, Card(bestMove))
+	}
+	e.ttPut(h, meta, flag, [4]float64{best}, code, p.cardsLeft())
 	return best, true
 }
 

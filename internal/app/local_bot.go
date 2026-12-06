@@ -30,7 +30,8 @@ func (a *App) startLocalSearchLocked(s *game.State, seat int) {
 		_, _ = hash.Write(revision[:])
 		command, stats := game.SearchBotCommand(ctx, situation, game.SearchOptions{
 			Samples: config.Interface.LocalBotSearchSamples, ExactCards: config.Interface.LocalBotExactCards, Seed: int64(hash.Sum64()),
-			SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist})
+			SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist,
+			Enumerate: config.Interface.LocalBotEnumerateLimit, Belief: config.Interface.LocalBotBelief, DiscardBeta: config.Interface.LocalBotDiscardBeta})
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.ai.pending != request {

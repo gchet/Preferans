@@ -95,7 +95,7 @@ func TestDebugBotWaitsAndHostMayChooseLegalAction(t *testing.T) {
 		if err = a.DebugBotContinue(2, next.Revision); err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(4 * time.Second)
+		deadline := time.Now().Add(4*time.Second + time.Duration(config.Interface.LocalBotSearchTimeMs)*time.Millisecond)
 		for a.Status().View.Revision == next.Revision && time.Now().Before(deadline) {
 			time.Sleep(20 * time.Millisecond)
 		}

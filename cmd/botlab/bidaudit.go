@@ -78,7 +78,8 @@ func runBidAudit(args []string) error {
 	hands := fs.Int("hands", 60, "first-bidder hands to audit")
 	k := fs.Int("k", 24, "hidden-card samples per hand, the same for every option (even number)")
 	top := fs.Int("top", 3, "contracts compared with passing, best by the bot's simulation")
-	first := fs.Int("first", 0, "hands use seeds first+1 .. first+hands")
+	first := fs.Int("first", 0, "hands use seeds first+1, first+2, ...")
+	minTricks := fs.Float64("min-tricks", 0, "audit only hands whose estimate of tricks in the best suit is at least this (0: every hand)")
 	workers := fs.Int("workers", max(1, runtime.NumCPU()/2), "parallel hands")
 	spec := fs.String("policy", "bid=sim,trump=sim,passaces=1,samples=30,ms=300", "policy of every seat except the forced first bid")
 	rankSamples := fs.Int("rank-samples", 60, "samples of the simulation that picks the contracts to compare")
@@ -134,9 +135,13 @@ func runBidAudit(args []string) error {
 		}()
 	}
 feed:
-	for i := 0; i < *hands; i++ {
+	for seed, sent := int64(*first+1), 0; sent < *hands; seed++ {
+		if *minTricks > 0 && game.LabHandTricks(game.LabDeckForSeed(seed)[:10]) < *minTricks {
+			continue
+		}
 		select {
-		case jobs <- int64(*first + i + 1):
+		case jobs <- seed:
+			sent++
 		case <-ctx.Done():
 			break feed
 		}
@@ -149,6 +154,9 @@ feed:
 	_ = os.WriteFile(filepath.Join(runDir, "bidaudit.json"), data, 0o644)
 
 	var b strings.Builder
+	if *minTricks > 0 {
+		fmt.Fprintf(&b, "only hands with an estimate of at least %.2f tricks in the best suit\n", *minTricks)
+	}
 	fmt.Fprintf(&b, "bidaudit %s: %d hands, %d samples per option, top %d, policy %q, %d players\n", runName, len(results), *k, *top, *spec, *players)
 	if len(results) > 0 {
 		regrets := make([]float64, len(results))

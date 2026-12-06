@@ -31,6 +31,10 @@ func labWhistSim(opt *LabSim) LabHook {
 // ParseLabPolicy reads "key=value,key=value". Keys:
 //
 //	samples, exact, ms   card-play search settings
+//	oldtie=1             choose between equally valued moves the old way (low, top of a sequence)
+//	enum=N               list and search every deal when there are at most N (late game)
+//	pbelief=S            weigh deals by how well the declarer's whole hand fits the contract (width S in tricks)
+//	pdiscard=B           weigh deals by how likely the declarer kept the stronger hand when discarding (sharpness B)
 //	whist=base|first|always|sim
 //	bid=sim|pass         bidding by simulation, or always pass (every deal becomes an all-pass deal)
 //	trump=sim            discard and final contract by simulation
@@ -105,6 +109,14 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Search.ExactCards = int(number)
 		case "ms":
 			p.Search.Msec = int(number)
+		case "oldtie":
+			p.Search.LegacyTie = number != 0
+		case "enum":
+			p.Search.Enumerate = int(number)
+		case "pbelief":
+			p.Search.Belief = number
+		case "pdiscard":
+			p.Search.DiscardBeta = number
 		case "sims":
 			p.Sim.Samples = int(number)
 		case "topk":
