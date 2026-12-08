@@ -226,3 +226,92 @@ func TestSyncOpMergesBothWays(t *testing.T) {
 		t.Fatal("гость должен получить комнату ведущего")
 	}
 }
+
+func humanParty(id string, humans int) Party {
+	p := Party{ID: id, Stage: "play", Revision: 1}
+	for i := 0; i < 3; i++ {
+		p.Players = append(p.Players, PartyPlayer{ID: string(rune('a' + i)), Name: "И", Bot: i >= humans})
+	}
+	return p
+}
+
+func roomsByName(s *Server, ids ...string) []string {
+	var out []string
+	for _, id := range ids {
+		out = append(out, s.Catalog[id].Name)
+	}
+	return out
+}
+
+func TestResolveNamesKeepsNameOfRoomWithMoreRealParties(t *testing.T) {
+	c, _ := New("")
+	d, _ := New("")
+	c.now = func() time.Time { return time.Unix(1000, 0) }
+	d.now = func() time.Time { return time.Unix(2000, 0) }
+	older := request(t, c, Request{Op: "create", Name: "Север"}).Room
+	newer := request(t, d, Request{Op: "create", Name: "Север"}).Room
+	// в более новой комнате сыграли партии, в старой нет ни одной
+	d.Catalog[newer.ID].Parties = []Party{partyFor("p1", 3, "play"), partyFor("p2", 5, "done")}
+	if _, err := c.Merge(snapOf(t, d)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Merge(snapOf(t, c)); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*Server{c, d} {
+		if got := roomsByName(s, newer.ID, older.ID); got[0] != "Север" || got[1] != "Север 2" {
+			t.Fatalf("название должно остаться у комнаты с партиями: %v", got)
+		}
+	}
+}
+
+func TestResolveNamesCountsOnlyPartiesWithSeveralHumans(t *testing.T) {
+	s, _ := New("")
+	// старая комната: много партий, но в каждой один человек и боты; новая: одна партия двух людей
+	s.Catalog["a"] = &Room{ID: "a", Name: "Север", Created: 10, Parties: []Party{humanParty("1", 1), humanParty("2", 1), humanParty("3", 0)}}
+	s.Catalog["b"] = &Room{ID: "b", Name: "Север", Created: 20, Parties: []Party{humanParty("4", 2)}}
+	if realParties(s.Catalog["a"]) != 0 || realParties(s.Catalog["b"]) != 1 {
+		t.Fatalf("%d %d", realParties(s.Catalog["a"]), realParties(s.Catalog["b"]))
+	}
+	changed := map[string]bool{}
+	s.resolveNames(changed)
+	if got := roomsByName(s, "b", "a"); got[0] != "Север" || got[1] != "Север 2" || !changed["a"] || changed["b"] {
+		t.Fatalf("%v %v", got, changed)
+	}
+}
+
+func TestResolveNamesTiesGoToOlderRoomThenSmallerID(t *testing.T) {
+	s, _ := New("")
+	s.Catalog["b"] = &Room{ID: "b", Name: "Юг", Created: 5}
+	s.Catalog["a"] = &Room{ID: "a", Name: "Юг", Created: 5}
+	s.Catalog["c"] = &Room{ID: "c", Name: "Юг"} // без времени создания — самая старая
+	s.resolveNames(map[string]bool{})
+	if got := roomsByName(s, "c", "a", "b"); got[0] != "Юг" || got[1] != "Юг 2" || got[2] != "Юг 3" {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestResolveNamesTrimsOnlyEdgesAndNumberedNameIsAnotherRoom(t *testing.T) {
+	s, _ := New("")
+	s.Catalog["a"] = &Room{ID: "a", Name: "Север", Created: 1}
+	s.Catalog["b"] = &Room{ID: "b", Name: "  север\t", Created: 2}
+	s.Catalog["c"] = &Room{ID: "c", Name: "Север 2", Created: 3}
+	s.Catalog["d"] = &Room{ID: "d", Name: "Се вер", Created: 4}
+	s.resolveNames(map[string]bool{})
+	// «Север 2» — не дубль «Севера» и не должна пострадать; дубль «Севера» получает свободный номер
+	if got := roomsByName(s, "a", "b", "c", "d"); got[0] != "Север" || got[1] != "север 3" || got[2] != "Север 2" || got[3] != "Се вер" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestResolveNamesIsIdempotentAndIgnoresDeleted(t *testing.T) {
+	s, _ := New("")
+	s.Catalog["a"] = &Room{ID: "a", Name: "Запад", Created: 1, Deleted: true}
+	s.Catalog["b"] = &Room{ID: "b", Name: "Запад", Created: 2}
+	changed := map[string]bool{}
+	s.resolveNames(changed)
+	s.resolveNames(changed)
+	if s.Catalog["b"].Name != "Запад" || len(changed) != 0 {
+		t.Fatalf("удалённая комната не занимает название: %q %v", s.Catalog["b"].Name, changed)
+	}
+}

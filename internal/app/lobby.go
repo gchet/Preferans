@@ -98,8 +98,15 @@ func (a *App) roomWaitLocked(gathering, online bool) (string, int) {
 // себя (как при недоступности ведущего), и комната остаётся в его каталоге.
 func (a *App) SkipRoomWait() error {
 	a.mu.Lock()
-	if a.rooms.config.Current == "" || a.rooms.config.Current == localRoomID {
+	if a.rooms.config.Current == localRoomID {
 		a.mu.Unlock()
+		return nil
+	}
+	if a.rooms.config.Current == "" {
+		// Список комнат: комнаты ещё нет, но вход и создание задержаны тем же ожиданием. Отметка сохранится и при входе.
+		a.lobbySkipWait = true
+		a.mu.Unlock()
+		a.p2pLog("лобби: игрок прервал ожидание в списке комнат: вход и создание комнат разрешены")
 		return nil
 	}
 	a.lobbySkipWait = true
@@ -152,12 +159,27 @@ func (a *App) lobbyLoop() {
 	if lobbyPeriod < fast {
 		fast = lobbyPeriod
 	}
+	slept := false
 	for ticks := 0; ; ticks++ {
 		select {
 		case <-a.closed:
 			return
 		case <-time.After(delay):
 		case <-a.lobbyKick:
+		}
+		if a.sleepStep() {
+			slept, delay = true, sleepPoll
+			continue // устройство спит: в лобби не ходим (при глубоком сне узла нет)
+		}
+		if slept {
+			// Проснулись: после глубокого сна узел создаётся заново (тот же peer ID), объявляемся и опрашиваем без промедления.
+			slept, ticks, a.lobbyAnnounced, a.lobbyRetry = false, 0, time.Time{}, 0
+			if node, err = a.p2pNode(); err != nil {
+				return
+			}
+			if a.lobbyMobile {
+				node.SetMobile(true)
+			}
 		}
 		a.lobbyTick(node, since)
 		delay = lobbyPeriod
@@ -214,6 +236,7 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 		return // иначе остаёмся на прежнем сервисе
 	}
 	self.Mobile = node.IsMobile()
+	self.Addrs = node.AnnounceAddrs() // ведущий без relay-адреса недостижим из другой сети и уступает тому, у кого он есть
 	cands[0] = self
 	// Кандидаты по приоритету: сначала настольные устройства, затем самая старая установка. Если лучший ведущий
 	// недоступен именно этому устройству, берём следующего: иначе устройство осталось бы с мёртвым сервисом комнат
@@ -260,6 +283,7 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 				return
 			}
 			a.lobbyLog(fmt.Sprintf("лобби: ведущий %s недоступен этому устройству (неудач подряд: %d), берём следующего по приоритету", shortID(winner.ID), fails))
+			a.noteHeldLeader(winner)
 			continue
 		}
 		a.lobbyOK(winner.ID)
@@ -274,6 +298,35 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 		a.syncOthers(node, ranked, winner.ID)
 		return
 	}
+}
+
+// noteHeldLeader объясняет в журнале, почему лучший ведущий недоступен и как долго вход в комнаты ждёт его: не чаще раза
+// в полминуты. Без этого по журналу нельзя понять, виновата сеть игрока или у ведущего нечего достать (нет relay-адресов).
+func (a *App) noteHeldLeader(w p2p.Announcement) {
+	a.mu.Lock()
+	since := a.lobbyUnsettledSince
+	a.mu.Unlock()
+	reason := "в его объявлении есть relay-адреса, но ни один не отвечает"
+	if !w.HasRelay() {
+		reason = fmt.Sprintf("в его объявлении нет relay-адресов (адресов всего %d): из другой сети его не достать", len(w.Addrs))
+	}
+	lasting := ""
+	if !since.IsZero() {
+		lasting = fmt.Sprintf(" уже %d с", int(time.Since(since).Seconds()))
+	}
+	a.logEvery("lobby-held", 30*time.Second, fmt.Sprintf("лобби: лучший ведущий %s недоступен%s: %s; вход в комнаты ждёт его или «Не ждать»", shortID(w.ID), lasting, reason))
+}
+
+// roomHeldLocked: в списке комнат (комната ещё не выбрана) вход и создание комнат задержаны, потому что лучший ведущий
+// недоступен или часть живых игроков не отвечает; вторым значением — сколько секунд это длится. «Не ждать» снимает задержку.
+func (a *App) roomHeldLocked() (bool, int) {
+	if !a.lobbyEnabled || a.appearance.RoomServiceURL != "" || a.rooms.config.Current != "" || a.lobbySkipWait || !(a.lobbyUnsettled || a.lobbyDiverged) {
+		return false, 0
+	}
+	if a.lobbyUnsettledSince.IsZero() {
+		return true, 0
+	}
+	return true, max(0, int(time.Since(a.lobbyUnsettledSince).Seconds()))
 }
 
 // setLobbyDiverged запоминает, что устройство сидит не на сервисе лучшего живого ведущего: тот ему недоступен, а другим
@@ -391,12 +444,18 @@ func (a *App) lobbyAnnounce(ctx context.Context, node *p2p.Node, since int64) {
 		a.lobbyRetry++ // повторяем опрос вне расписания, пока не появятся адреса relay
 		return
 	}
+	prevAddrs := a.lobbyAddrs
 	a.lobbyAddrs = addrs
 	a.lobbyRetry = 0
 	first := a.lobbyAnnounced.IsZero()
 	a.lobbyAnnounced = time.Now()
-	if first {
-		a.lobbyLog("лобби: объявление отправлено")
+	if first || addrs != prevAddrs {
+		relay, lan := node.AnnounceCounts()
+		note := ""
+		if relay == 0 {
+			note = " — без relay-адресов узел недостижим из другой сети"
+		}
+		a.p2pLog(fmt.Sprintf("лобби: объявление отправлено (relay-адресов: %d, адресов локальной сети: %d)%s", relay, lan, note))
 	}
 }
 
@@ -490,8 +549,11 @@ func (a *App) applyLobbyService(url, hostID string) {
 // смена Wi-Fi/LTE). Узел проверяет соединения и сбрасывает штрафы повторных попыток, лобби и опрос комнаты
 // выполняются сразу, а не по расписанию. Возвращается немедленно.
 func (a *App) NetworkChanged() {
+	if a.sleepLvl.Load() > 0 {
+		return // устройство спит: смена сети в фоне его не будит, разбудит возвращение на экран (SetForeground)
+	}
+	node := a.currentNode()
 	a.mu.Lock()
-	node := a.node
 	a.rooms.failures, a.rooms.retryAt = 0, time.Time{} // сеть изменилась: опрос комнаты без паузы
 	if a.lobbyEnabled {
 		a.lobbyReady, a.lobbyGatherSince = false, time.Now() // после смены сети сервис комнат определяется заново

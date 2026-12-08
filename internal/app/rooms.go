@@ -44,6 +44,7 @@ type roomState struct {
 	nextClose  time.Time
 	failures   int       // подряд неудачных опросов комнаты
 	retryAt    time.Time // раньше этого момента опрос не повторяется (пауза растёт при сбоях)
+	activity   time.Time // когда в комнате последний раз что-то менялось (для сна)
 }
 
 // roomBackoff — пауза до следующего опроса комнаты после failures неудач подряд: 2, 4, 8 с (не больше, чтобы
@@ -211,9 +212,12 @@ func (a *App) EnterRoom(id string) error {
 	a.rooms.offer = nil
 	a.rooms.config.Current = id
 	a.rooms.config.OptOut = ""
-	a.lobbySkipWait = false
+	if old != "" {
+		a.lobbySkipWait = false // «Не ждать» из списка комнат (комнаты ещё не было) действует и в первой выбранной комнате
+	}
 	a.rooms.room = out.Room
 	a.rooms.cursor = out.Cursor
+	a.rooms.activity = time.Now()
 	a.rooms.epoch = out.Epoch
 	a.rooms.err = ""
 	a.rooms.failures, a.rooms.retryAt = 0, time.Time{}
@@ -426,12 +430,18 @@ func (a *App) roomLoop() {
 		case <-a.closed:
 			return
 		case <-timer.C:
+			if a.sleepLvl.Load() > 0 {
+				continue // устройство спит: комнату не опрашиваем
+			}
 			go a.retryRoomCloses()
 			a.roomTick()
 		}
 	}
 }
 func (a *App) roomTick() {
+	if a.sleepLvl.Load() > 0 {
+		return
+	}
 	a.mu.Lock()
 	id := a.rooms.config.Current
 	generation := a.rooms.generation
@@ -481,6 +491,9 @@ func (a *App) roomTick() {
 				break
 			}
 		}
+	}
+	if out.Cursor != a.rooms.cursor {
+		a.rooms.activity = time.Now()
 	}
 	a.rooms.cursor = out.Cursor
 	a.rooms.epoch = out.Epoch

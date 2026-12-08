@@ -98,6 +98,11 @@ type App struct {
 	node              *p2p.Node
 	nodeErr           error
 	nodeOnce          sync.Once
+	nodeMu            sync.Mutex    // охраняет node/nodeErr/nodeOnce; всегда берётся последним (под a.mu можно, наоборот нельзя)
+	sleepLvl          atomic.Int32  // сон устройства: 0 бодрствует, 1 мелкий (лобби молчит), 2 глубокий (узел закрыт)
+	sleepEnabled      bool          // под a.mu: оболочка сообщает о фоне (Android), сон возможен
+	sleepBackground   bool          // под a.mu: приложение не на экране
+	sleepIdleSince    time.Time     // под a.mu: с какого момента нет занятий, мешающих сну
 	roomSvc           *rooms.Server
 	roomSvcErr        error
 	roomSvcOnce       sync.Once
@@ -147,6 +152,8 @@ type Status struct {
 	RoomGathering      bool           `json:"roomGathering"`
 	RoomWait           string         `json:"roomWait"`
 	RoomWaitSec        int            `json:"roomWaitSec"`
+	RoomHeld           bool           `json:"roomHeld"`
+	RoomHeldSec        int            `json:"roomHeldSec"`
 	FreeSeats         int            `json:"freeSeats"`
 	Current           bool           `json:"current"`
 	View              *game.View     `json:"view"`
@@ -209,8 +216,8 @@ func (a *App) Close() {
 			a.logFile = nil
 		}
 		a.mu.Unlock()
-		if a.node != nil {
-			a.node.Close()
+		if n := a.currentNode(); n != nil {
+			n.Close()
 		}
 	})
 }
@@ -354,6 +361,7 @@ func (a *App) statusLocked() Status {
 		s.RoomOnline = true
 	}
 	s.RoomWait, s.RoomWaitSec = a.roomWaitLocked(s.RoomGathering, s.RoomOnline)
+	s.RoomHeld, s.RoomHeldSec = a.roomHeldLocked()
 	s.Logs = append([]string(nil), a.logs...)
 	s.FreeSeats = len(a.freeSeatsLocked())
 	if a.saved.State != nil {

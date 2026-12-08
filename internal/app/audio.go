@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"time"
 
 	"preferans/locales"
@@ -63,8 +64,25 @@ func (a *App) routeAudioLocked(b AudioBatch) {
 		if seat == b.From || !a.voiceHumanLocked(seat) || !link.Auth || seat >= len(a.connected) || !a.connected[seat] {
 			continue
 		}
+		if link.limited() {
+			a.noteLimitedAudio(seat)
+			continue
+		}
 		link.sendAudio(Packet{Type: "audio", Audio: &b})
 	}
+}
+
+// limited: игровой канал места идёт через relay с ограничениями (лимит данных и времени у публичных relay). Звук по нему
+// быстро исчерпал бы лимит, relay закрыл бы канал, и игра рвалась бы каждые 10-30 секунд (партия 06.12).
+func (l *Link) limited() bool {
+	c := l.peer()
+	return c != nil && c.Limited()
+}
+
+// noteLimitedAudio пишет в журнал, что звук через стол не передаётся месту, не чаще раза в минуту. Вызывается под a.mu.
+func (a *App) noteLimitedAudio(seat int) {
+	go a.logEvery(fmt.Sprintf("audio-limited-%d", seat), time.Minute,
+		fmt.Sprintf("звук через стол не передаётся месту %d: игровой канал идёт через relay с ограничениями, звук разорвал бы его", seat+1))
 }
 
 // SendAudio принимает пачку кадров от интерфейса: ведущий раздаёт её сам, гость отправляет ведущему.
@@ -87,6 +105,10 @@ func (a *App) SendAudio(b AudioBatch) error {
 		return nil
 	}
 	if l := a.peers[0]; l != nil && l.Status == "connected" {
+		if l.limited() {
+			a.noteLimitedAudio(0)
+			return nil
+		}
 		l.sendAudio(Packet{Type: "audio", Audio: &b})
 		return nil
 	}

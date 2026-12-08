@@ -4,7 +4,7 @@ import {confirmDialog} from './confirm-dialog';
 import {roomsTable} from './rooms-table';
 export interface RoomParty {id:string;host:string;players:{id:string;name:string;bot:boolean}[];stage:string;round:number;startedAt:number;finishedAt:number;updatedAt:number}
 export interface Room {id:string;name:string;creator?:string;creatorName?:string;created?:number;parties?:RoomParty[];members:{id:string;name:string;slot:number;online:boolean}[];table?:{id:string;host:string;name:string;players:string[];bots:boolean[]}}
-export interface RoomStatus {roomMode?:boolean;roomLocal?:boolean;appearance?:{localOnly?:boolean};room?:Room;roomSelf?:string;roomError?:string;roomOnline?:boolean;roomGathering?:boolean;roomWait?:string;roomWaitSec?:number;current?:boolean;connected?:boolean[];view?:{id:string;seat:number}|null}
+export interface RoomStatus {roomMode?:boolean;roomLocal?:boolean;appearance?:{localOnly?:boolean};room?:Room;roomSelf?:string;roomError?:string;roomOnline?:boolean;roomGathering?:boolean;roomWait?:string;roomWaitSec?:number;roomHeld?:boolean;roomHeldSec?:number;current?:boolean;connected?:boolean[];view?:{id:string;seat:number}|null}
 type RPC=<T=unknown>(action:string,params?:Record<string,unknown>)=>Promise<T>;
 const esc=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 export class RoomUI {
@@ -64,6 +64,7 @@ export class RoomUI {
   picker(container:HTMLElement){
     if(!document.querySelector('#room-picker'))container.innerHTML=`<section id="room-picker" class="surface"><h1>${t("web.rooms.text011")}</h1><label>${t("web.connection_setup.text008")}<input id="room-player-name" maxlength="24" value="${esc(this.name())}"></label><label>${t("web.rooms.text012")}<select id="room-select"><option value="">${t("web.main.text071")}</option></select></label><div class="toolbar"><button type="button" class="primary" data-room-action="enter">${t("web.rooms.text013")}</button><button type="button" data-room-action="refresh">${t("web.rooms.text014")}</button></div><details><summary>${t("web.rooms.text015")}</summary><label>${t("web.rooms.text016")}<input id="room-name" maxlength="40" placeholder="${t("web.rooms.text017")}"></label><div class="toolbar"><button type="button" data-room-action="create">${t("web.rooms.text018")}</button></div><p class="muted" id="room-manage-hint">${t("web.rooms.manage_hint")}</p><div id="room-table"></div></details><p id="room-directory-error" role="status"></p></section>`;
     if(!document.querySelector('#room-connection-error'))document.querySelector('#room-picker')!.insertAdjacentHTML('beforeend','<p id="room-connection-error" role="status"></p>');
+    if(!document.querySelector('#room-held'))document.querySelector('#room-picker')!.insertAdjacentHTML('beforeend','<p id="room-held" role="status" aria-live="polite" hidden></p>');
     if(!document.querySelector('#room-picker [data-room-action="local"]'))document.querySelector('#room-picker')!.insertAdjacentHTML('beforeend',`<button type="button" data-room-action="local">${t('web.local.play')}</button>`);
     if(Date.now()-this.lastLoad>5000)void this.load();
   }
@@ -77,6 +78,17 @@ export class RoomUI {
       const error=document.querySelector('#room-directory-error');if(error)error.textContent='';
     }catch(e){const error=document.querySelector('#room-directory-error');if(error)error.textContent=String(e);}
     finally{this.loading=false;}
+  }
+  // Список комнат: вход и создание комнат задержаны, пока лучший ведущий недоступен. Кнопка «Не ждать» работает и здесь,
+  // а через минуту текст объясняет, что происходит (раньше ошибка советовала нажать кнопку, которой на экране не было).
+  private paintHeld(s:RoomStatus){
+    const el=document.querySelector<HTMLElement>('#room-held');if(!el)return;
+    const held=!!s.roomHeld&&!s.roomLocal,long=held&&(s.roomHeldSec??0)>=60,key=held?(long?'long':'short'):'';
+    if(el.dataset.key!==key){
+      el.dataset.key=key;el.hidden=!held;
+      el.innerHTML=held?`<span class="connection-spinner" aria-hidden="true"></span>${esc(t(long?"web.rooms.held_long":"web.rooms.held"))} <span class="room-wait-timer"></span> <button type="button" class="room-skip-wait" data-room-action="skip-wait" title="${esc(t("web.rooms.skip_wait_hint"))}">${t("web.rooms.skip_wait")}</button>`:'';
+    }
+    const timer=el.querySelector('.room-wait-timer');if(timer)timer.textContent=t("web.rooms.wait_timer",{p0:String(s.roomHeldSec??0)});
   }
   private paintTable(){
     const box=document.querySelector<HTMLElement>('#room-table');if(!box)return;
@@ -95,7 +107,7 @@ export class RoomUI {
     const s=this.status(),r=s.room;
     if(r&&!Array.isArray(r.members))r.members=[];
     if(this.rejoining && (r?.table?.id!==this.rejoining || (s.view?.id===this.rejoining && !!s.connected?.[s.view.seat] && !!s.connected?.[0])))this.rejoining='';
-    if(!r){if(document.querySelector('#room-picker')){if(Date.now()-this.lastLoad>5000)void this.load();const el=document.querySelector('#room-connection-error');if(el)el.textContent=s.roomError || '';}return;}
+    if(!r){if(document.querySelector('#room-picker')){if(Date.now()-this.lastLoad>5000)void this.load();const el=document.querySelector('#room-connection-error');if(el)el.textContent=s.roomError || '';this.paintHeld(s);}return;}
     const box=document.querySelector('#room-roster');if(!box)return;
     const key=JSON.stringify([r.id,r.name,s.roomSelf,r.table,r.members.map(m=>[m.id,m.name,m.slot,m.online]),s.roomOnline,s.roomGathering,s.roomWait,s.roomError,s.current,s.view?.id,this.rejoining]);
     const tick=()=>{for(const el of box.querySelectorAll<HTMLElement>(".room-wait-timer"))el.textContent=t("web.rooms.wait_timer",{p0:String(s.roomWaitSec??0)});};

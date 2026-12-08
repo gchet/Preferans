@@ -97,6 +97,18 @@ func (n *Node) Announce(ctx context.Context, since int64) error {
 // По их изменению приложение объявляется сразу, не дожидаясь периода лобби.
 func (n *Node) AnnounceAddrs() []string { return n.announceAddrs() }
 
+// AnnounceCounts — сколько адресов relay и локальной сети узел объявил бы сейчас (для журнала).
+func (n *Node) AnnounceCounts() (relay, lan int) {
+	for _, s := range n.announceAddrs() {
+		if strings.Contains(s, "/p2p-circuit") {
+			relay++
+		} else {
+			lan++
+		}
+	}
+	return
+}
+
 // IsMobile сообщает, что узел работает на телефоне или планшете.
 func (n *Node) IsMobile() bool { return n.cfg.Mobile }
 
@@ -164,9 +176,26 @@ func privateAnnounceAddr(s string) bool {
 // TestLoopbackEnabled — режим без публичной сети (тесты и PREFERANS_P2P_LOOPBACK=1).
 func TestLoopbackEnabled() bool { return TestLoopback || loopbackEnv() }
 
-// hostBefore — порядок приоритета ведущих: сначала настольные устройства, затем самая старая установка,
-// при равенстве — меньший peer ID.
+// HasRelay сообщает, что в объявлении есть адрес relay. Публичные адреса не публикуются, а адреса локальной сети годятся
+// лишь соседям по сети, поэтому ведущего без relay-адреса не достать из другой сети: все устройства, кроме его соседей,
+// остались бы без сервиса комнат (партия 06.12: у ведущего были только адреса 192.168.x.x, и игрок из другого города
+// не смог ни войти в комнату, ни создать новую).
+func (a Announcement) HasRelay() bool {
+	for _, s := range a.Addrs {
+		if strings.Contains(s, "/p2p-circuit") {
+			return true
+		}
+	}
+	return false
+}
+
+// hostBefore — порядок приоритета ведущих: сначала те, кого можно достать из другой сети (есть адрес relay), затем
+// настольные устройства, затем самая старая установка, при равенстве — меньший peer ID. Порядок не зависит от того,
+// кто смотрит: все устройства выбирают одного и того же ведущего.
 func hostBefore(a, b Announcement) bool {
+	if ra, rb := a.HasRelay(), b.HasRelay(); ra != rb {
+		return ra
+	}
 	if a.Mobile != b.Mobile {
 		return !a.Mobile
 	}

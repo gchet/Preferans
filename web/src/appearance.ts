@@ -26,6 +26,7 @@ export interface Appearance {
   logPath?: string;
   updateURL?: string;
   autoUpdate?: boolean;
+  deepSleep?: boolean;
   ntfyServers?: string;
 }
 export const backs = [["plaid", t("web.appearance.text007")], ["diamonds", t("web.appearance.text006")], ["ornament", t("web.appearance.text005")], ["waves", t("web.appearance.text004")], ["classic", t("web.appearance.text003")]] as const;

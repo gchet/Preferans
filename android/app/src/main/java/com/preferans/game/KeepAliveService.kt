@@ -25,6 +25,13 @@ class KeepAliveService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
+    companion object {
+        // Состояние службы для журнала: пауза приложения при живых блокировках указывает на систему, а не на нашу службу.
+        @Volatile var running = false
+        @Volatile var wakeHeld = false
+        @Volatile var wifiHeld = false
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,7 +66,10 @@ class KeepAliveService : Service() {
                 startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             }
         } else startForeground(1, notification)
+        running = true
         acquireLocks()
+        wakeHeld = wakeLock?.isHeld == true
+        wifiHeld = wifiLock?.isHeld == true
         return START_NOT_STICKY
     }
 
@@ -89,6 +99,8 @@ class KeepAliveService : Service() {
         try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
         wifiLock = null
         wakeLock = null
+        wakeHeld = false
+        wifiHeld = false
     }
 
     // Android 15 ограничивает службы типа dataSync шестью часами в сутки: останавливаемся, а не падаем.
@@ -97,6 +109,7 @@ class KeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         releaseLocks()
         super.onDestroy()
     }

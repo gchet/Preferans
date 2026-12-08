@@ -23,6 +23,7 @@ import (
 	"github.com/libp2p/go-libp2p"
 	dht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -153,6 +154,7 @@ func NewNode(cfg Config) (*Node, error) {
 	})
 	h.SetStreamHandler(Protocol, n.onStream)
 	if !cfg.LoopbackOnly {
+		go n.watchNetEvents()
 		kd, err := dht.New(h, dht.Mode(dht.ModeClient), dht.BootstrapPeers(dht.GetDefaultBootstrapPeerAddrInfos()...))
 		if err != nil {
 			h.Close()
@@ -172,6 +174,62 @@ func NewNode(cfg Config) (*Node, error) {
 		}()
 	}
 	return n, nil
+}
+
+// watchNetEvents пишет в журнал то, от чего зависит, достанут ли узел из другой сети: доступность из интернета (AutoNAT),
+// тип NAT и число relay-адресов (резервации у relay). Без этого по журналу не понять, почему объявление узла
+// состоит из одних адресов локальной сети.
+func (n *Node) watchNetEvents() {
+	sub, err := n.h.EventBus().Subscribe([]any{new(event.EvtLocalReachabilityChanged), new(event.EvtAutoRelayAddrsUpdated), new(event.EvtNATDeviceTypeChanged)})
+	if err != nil {
+		return
+	}
+	defer sub.Close()
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case e, ok := <-sub.Out():
+			if !ok {
+				return
+			}
+			switch ev := e.(type) {
+			case event.EvtLocalReachabilityChanged:
+				state := "неизвестна"
+				switch ev.Reachability {
+				case network.ReachabilityPublic:
+					state = "публичная (relay не резервируется, а публичные адреса в объявление не попадают)"
+				case network.ReachabilityPrivate:
+					state = "за NAT (нужен relay)"
+				}
+				n.logf("сеть: доступность узла из интернета: %s", state)
+			case event.EvtAutoRelayAddrsUpdated:
+				ids := map[string]bool{}
+				var list []string
+				for _, a := range ev.RelayAddrs {
+					s := a.String()
+					if k := strings.Index(s, "/p2p-circuit"); k > 0 {
+						id := s[strings.LastIndex(s[:k], "/")+1 : k]
+						if !ids[id] {
+							ids[id] = true
+							list = append(list, id[max(0, len(id)-8):])
+						}
+					}
+				}
+				if len(list) == 0 {
+					n.logf("сеть: relay-адресов у узла нет (резервация потеряна или ещё не получена)")
+				} else {
+					n.logf("сеть: relay-адресов у узла: %d (relay: %s)", len(ev.RelayAddrs), strings.Join(list, ", "))
+				}
+			case event.EvtNATDeviceTypeChanged:
+				kind := "зависит от адреса назначения (пробитие NAT вряд ли удастся)"
+				if ev.NatDeviceType == network.NATDeviceTypeEndpointIndependent {
+					kind = "не зависит от адреса назначения (пробитие NAT возможно)"
+				}
+				n.logf("сеть: NAT (%s): %s", ev.TransportProtocol, kind)
+			}
+		}
+	}
 }
 
 func (n *Node) ID() string { return n.h.ID().String() }
@@ -581,6 +639,10 @@ func (c *Conn) Close() {
 	c.n.untrackConn(c)
 	c.status("closed")
 }
+
+// Limited сообщает, что соединение идёт через relay с ограничениями (лимит данных и времени): годится для пробития NAT,
+// но не для долгой игры и не для звука.
+func (c *Conn) Limited() bool { return c.s.Conn().Stat().Limited }
 
 // DiagnosticRoute описывает маршрут для журнала приложения (аналог Peer.DiagnosticRoute).
 func (c *Conn) DiagnosticRoute() (channel, route, local, remote string) {

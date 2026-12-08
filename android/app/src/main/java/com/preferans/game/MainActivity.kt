@@ -136,6 +136,8 @@ class MainActivity : Activity() {
                 }
                 // Состояние звука для журнала: режим, маршрут, громкости каналов.
                 @JavascriptInterface fun audioInfo(): String = describeAudio()
+                // Состояние питания для журнала при паузе приложения: экономия батареи, Doze, экран, нагрев, блокировки службы.
+                @JavascriptInterface fun powerInfo(): String = describePower()
                 @JavascriptInterface fun getVersionCode(): Int = BuildConfig.VERSION_CODE
                 @JavascriptInterface fun getVersionName(): String = BuildConfig.VERSION_NAME
                 // Обновление с GitHub: адрес и SHA-256 приходят из приложения (оно читает их из выпуска на GitHub).
@@ -284,6 +286,14 @@ class MainActivity : Activity() {
         fun vol(stream: Int) = "${am.getStreamVolume(stream)}/${am.getStreamMaxVolume(stream)}"
         "режим=$mode, фиксация=${if (voiceModeOn) "вкл" else "выкл"} (возвратов режима: $voiceModeFixes), маршрут=$route, выходы=[$outs], " +
             "громкость: связь ${vol(AudioManager.STREAM_VOICE_CALL)}, музыка ${vol(AudioManager.STREAM_MUSIC)}, микрофон выключен системой=${am.isMicrophoneMute}"
+    } catch (e: Exception) { "ошибка: ${e.javaClass.simpleName}" }
+    private fun describePower(): String = try {
+        val power = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        fun yn(v: Boolean) = if (v) "да" else "нет"
+        val thermal = if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus.toString() else "?"
+        "исключено из экономии батареи=${yn(power.isIgnoringBatteryOptimizations(packageName))}, режим экономии заряда=${yn(power.isPowerSaveMode)}, " +
+            "Doze=${yn(power.isDeviceIdleMode)}, экран включён=${yn(power.isInteractive)}, нагрев (0 норма)=$thermal, " +
+            "служба=${yn(KeepAliveService.running)}, wake-lock=${yn(KeepAliveService.wakeHeld)}, wifi-lock=${yn(KeepAliveService.wifiHeld)}"
     } catch (e: Exception) { "ошибка: ${e.javaClass.simpleName}" }
     private fun startKeepAlive() {
         if (exiting) return
@@ -469,6 +479,8 @@ class MainActivity : Activity() {
         }
     }
     override fun onPause() {
+        // Приложение ушло с экрана: ядро может заснуть, если дальше нет ни партии, ни собравшихся игроков.
+        try { Mobile.setForeground(false) } catch (_: Exception) {}
         if (::web.isInitialized) {
             val locked = (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
             val event = if (locked) "preferans-voice-lock" else "preferans-voice-background"
@@ -485,6 +497,8 @@ class MainActivity : Activity() {
             web.onResume()
             web.evaluateJavascript("window.dispatchEvent(new Event('preferans-voice-resume'))", null)
         }
+        // Приложение на экране: ядро просыпается, если спало (после долгого бездействия в фоне), и сразу проверяет связь.
+        Mobile.setForeground(true)
         // После блокировки экрана сокеты могли умереть: проверяем соединения и сбрасываем штрафы повторных попыток.
         Mobile.networkChanged()
     }

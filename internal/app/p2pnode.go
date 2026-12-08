@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"preferans/config"
@@ -19,6 +20,8 @@ import (
 
 // p2pNode создаёт узел libp2p при первом обращении (в тестах и без сети узел не поднимается).
 func (a *App) p2pNode() (*p2p.Node, error) {
+	a.nodeMu.Lock()
+	defer a.nodeMu.Unlock()
 	a.nodeOnce.Do(func() {
 		if err := os.MkdirAll(a.config.Dir, 0o700); err != nil {
 			a.nodeErr = err
@@ -35,6 +38,25 @@ func (a *App) p2pNode() (*p2p.Node, error) {
 		a.node = n
 	})
 	return a.node, a.nodeErr
+}
+
+// currentNode возвращает узел, если он уже создан и не закрыт сном (иначе nil), не создавая нового.
+func (a *App) currentNode() *p2p.Node {
+	a.nodeMu.Lock()
+	defer a.nodeMu.Unlock()
+	return a.node
+}
+
+// closeNodeForSleep закрывает узел (сокеты, резервацию у relay, поиск пиров) и позволяет p2pNode создать новый: идентификатор
+// хранится в файле, поэтому у проснувшегося устройства тот же peer ID.
+func (a *App) closeNodeForSleep() {
+	a.nodeMu.Lock()
+	n := a.node
+	a.node, a.nodeErr, a.nodeOnce = nil, nil, sync.Once{}
+	a.nodeMu.Unlock()
+	if n != nil {
+		n.Close()
+	}
 }
 
 // roomService — собственный сервис комнат этого устройства: тот же код, что был в cmd/signaling.

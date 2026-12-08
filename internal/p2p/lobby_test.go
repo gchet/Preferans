@@ -129,3 +129,26 @@ func TestAnnouncementMobileFieldIsOptional(t *testing.T) {
 		t.Fatalf("мобильное объявление без поля m: %s", b)
 	}
 }
+
+// Ведущий без relay-адреса недостижим из другой сети, поэтому уступает тому, у кого он есть, даже будучи настольным и
+// более старым (партия 06.12: у ведущего были лишь адреса 192.168.x.x, игрок из другого города не смог войти в комнату).
+func TestRankHostsPrefersHostReachableThroughRelay(t *testing.T) {
+	now := time.Now()
+	fresh := now.Unix()
+	const relay = "/ip4/203.0.113.9/udp/4001/quic-v1/p2p/12D3KooWRSJ2uH6BgDdJJCbTrbVvj5WKMQtbN4yq3J1m7Z2gVnZk/p2p-circuit"
+	lanOnly := Announcement{V: 1, ID: "pc-lan", Since: 10, At: fresh, Addrs: []string{"/ip4/192.168.20.222/udp/59883/quic-v1"}}
+	phoneRelay := Announcement{V: 1, ID: "phone-relay", Since: 500, At: fresh, Mobile: true, Addrs: []string{relay}}
+	pcRelay := Announcement{V: 1, ID: "pc-relay", Since: 900, At: fresh, Addrs: []string{"/ip4/192.168.1.5/udp/1/quic-v1", relay}}
+	if lanOnly.HasRelay() || !phoneRelay.HasRelay() || (Announcement{}).HasRelay() {
+		t.Fatal("HasRelay: адрес с /p2p-circuit")
+	}
+	ranked := RankHosts([]Announcement{lanOnly, phoneRelay, pcRelay}, now, 3*time.Minute)
+	if len(ranked) != 3 || ranked[0].ID != "pc-relay" || ranked[1].ID != "phone-relay" || ranked[2].ID != "pc-lan" {
+		t.Fatalf("порядок %+v", ranked)
+	}
+	// ни у кого нет relay (одна локальная сеть): порядок прежний, настольное и старое впереди
+	other := Announcement{V: 1, ID: "pc-lan2", Since: 20, At: fresh, Addrs: []string{"/ip4/192.168.20.5/udp/2/quic-v1"}}
+	if ranked = RankHosts([]Announcement{other, lanOnly}, now, 3*time.Minute); ranked[0].ID != "pc-lan" {
+		t.Fatalf("без relay должен победить самый старый: %+v", ranked)
+	}
+}

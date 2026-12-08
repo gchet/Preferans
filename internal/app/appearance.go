@@ -38,7 +38,10 @@ type Appearance struct {
 	UpdateURL      string          `json:"updateURL"`
 	NtfyServers    string          `json:"ntfyServers,omitempty"` // адреса серверов ntfy через «;»; пусто — ntfy.sh
 	AutoUpdate     *bool           `json:"autoUpdate,omitempty"`  // проверять новую версию на GitHub при запуске; пусто — включено
+	DeepSleep      *bool           `json:"deepSleep,omitempty"`   // Android: после долгого бездействия закрывать сетевой узел; пусто — включено
 }
+
+func (p Appearance) deepSleepOn() bool { return p.DeepSleep == nil || *p.DeepSleep }
 
 func (p Appearance) autoUpdateOn() bool { return p.AutoUpdate == nil || *p.AutoUpdate }
 

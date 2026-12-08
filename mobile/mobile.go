@@ -40,6 +40,17 @@ func NetworkChanged() {
 	}
 }
 
+// SetForeground сообщает, на экране ли приложение (Android: onResume/onPause). Без этого сна нет; в фоне без партии
+// устройство засыпает, возвращение на экран его будит. Вызывать до NetworkChanged.
+func SetForeground(on bool) {
+	mu.Lock()
+	a := current
+	mu.Unlock()
+	if a != nil {
+		a.SetForeground(on)
+	}
+}
+
 var current *app.App
 var pendingKind string
 var pendingValidated bool

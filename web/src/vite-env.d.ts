@@ -13,6 +13,7 @@ interface Window {
     setKeepAlive?(on: boolean): void;
     setVoiceMode?(on: boolean): void;
     audioInfo?(): string;
+    powerInfo?(): string;
     getVersionName(): string;
     installUpdate(url: string, sha256: string): void;
   };

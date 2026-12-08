@@ -227,44 +227,73 @@ func mergeCreator(r *Room, sn RoomSnap) bool {
 	return true
 }
 
-// resolveNames: после слияния две живые комнаты могли получить одно название. Название остаётся у более старой
-// комнаты (по времени создания; созданные прежними версиями без времени — старейшие), при равенстве — у меньшего ID:
-// все реплики выбирают одинаково. Более новой комнате добавляется номер.
+// realParties — сколько партий комнаты считаются «настоящими»: в них было больше одного живого игрока (без ботов).
+// Брошенные и незавершённые партии считаются так же, как завершённые.
+func realParties(r *Room) int {
+	n := 0
+	for _, p := range r.Parties {
+		humans := 0
+		for _, pl := range p.Players {
+			if !pl.Bot {
+				humans++
+			}
+		}
+		if humans > 1 {
+			n++
+		}
+	}
+	return n
+}
+
+// nameKey — ключ сравнения названий: без пробелов в начале и конце и без учёта регистра. «Север» и «Север 2» — разные.
+func nameKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+
+// resolveNames: после слияния две живые комнаты могли получить одно название. Название остаётся у комнаты с большим
+// числом настоящих партий (см. realParties; комната без них — самая низкая), при равенстве — у более старой (по времени
+// создания; созданные прежними версиями без времени — старейшие), затем у меньшего ID: все реплики выбирают одинаково.
+// Остальным комнатам добавляется номер, не совпадающий с названием ни одной живой комнаты.
 func (s *Server) resolveNames(changed map[string]bool) {
 	ids := make([]string, 0, len(s.Catalog))
+	taken := map[string]bool{}
 	for id, r := range s.Catalog {
 		if !r.Deleted {
 			ids = append(ids, id)
+			taken[nameKey(r.Name)] = true
 		}
 	}
 	sort.Slice(ids, func(i, j int) bool {
 		a, b := s.Catalog[ids[i]], s.Catalog[ids[j]]
+		if pa, pb := realParties(a), realParties(b); pa != pb {
+			return pa > pb
+		}
 		if a.Created != b.Created {
 			return a.Created < b.Created
 		}
 		return a.ID < b.ID
 	})
-	used := map[string]bool{}
+	kept := map[string]bool{}
 	for _, id := range ids {
 		r := s.Catalog[id]
-		key := strings.ToLower(r.Name)
-		if used[key] {
-			base := []rune(r.Name)
-			for n := 2; ; n++ {
-				suffix := fmt.Sprintf(" %d", n)
-				if len(base)+len([]rune(suffix)) > 40 {
-					base = base[:40-len([]rune(suffix))]
-				}
-				cand := string(base) + suffix
-				if !used[strings.ToLower(cand)] {
-					r.Name = cand
-					r.Updated = s.now().Unix()
-					changed[id] = true
-					key = strings.ToLower(cand)
-					break
-				}
+		key := nameKey(r.Name)
+		if !kept[key] {
+			kept[key] = true
+			continue
+		}
+		base := []rune(strings.TrimSpace(r.Name))
+		for n := 2; ; n++ {
+			suffix := fmt.Sprintf(" %d", n)
+			if len(base)+len([]rune(suffix)) > 40 {
+				base = base[:40-len([]rune(suffix))]
+			}
+			cand := string(base) + suffix
+			if !taken[nameKey(cand)] {
+				r.Name = cand
+				r.Updated = s.now().Unix()
+				changed[id] = true
+				taken[nameKey(cand)] = true
+				kept[nameKey(cand)] = true
+				break
 			}
 		}
-		used[key] = true
 	}
 }

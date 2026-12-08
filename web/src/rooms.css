@@ -32,3 +32,5 @@ body:has(#room-roster) .start-grid { margin-top:0; }
 .rooms-party:first-of-type { margin-top:6px; }
 .rooms-actions { display:flex; flex-wrap:wrap; gap:6px; }
 #room-manage-hint { font-size:.9em; margin:8px 0 0; }
+#room-held { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#room-held[hidden] { display: none; }

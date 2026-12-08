@@ -106,3 +106,40 @@ func TestSetNetworkKindLogsOnlyChanges(t *testing.T) {
 		}
 	}
 }
+
+// В списке комнат (комната ещё не выбрана) ожидание видно в статусе, «Не ждать» его снимает и сохраняется при входе в первую
+// комнату; в локальной комнате и при выключенном лобби задержки нет.
+func TestRoomHeldInPickerAndSkip(t *testing.T) {
+	a := New(t.TempDir())
+	defer a.Close()
+	a.mu.Lock()
+	if held, _ := a.roomHeldLocked(); held {
+		t.Fatal("лобби выключено: задержки нет")
+	}
+	a.lobbyEnabled, a.lobbyUnsettled, a.lobbyUnsettledSince = true, true, time.Now().Add(-70*time.Second)
+	held, sec := a.roomHeldLocked()
+	a.mu.Unlock()
+	if !held || sec < 69 || sec > 73 {
+		t.Fatalf("список комнат ждёт ведущего: %v %d с", held, sec)
+	}
+	if _, err := a.roomRequest(rooms.Request{Op: "create", Name: "Север"}); err == nil {
+		t.Fatal("пока ждём ведущего, создание комнаты должно отклоняться")
+	}
+	if err := a.SkipRoomWait(); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	held, _ = a.roomHeldLocked()
+	skipped := a.lobbySkipWait
+	a.mu.Unlock()
+	if held || !skipped {
+		t.Fatalf("после «Не ждать» из списка задержки нет: held=%v skip=%v", held, skipped)
+	}
+	a.mu.Lock()
+	a.lobbySkipWait, a.rooms.config.Current = false, "room1"
+	held, _ = a.roomHeldLocked()
+	a.mu.Unlock()
+	if held {
+		t.Fatal("в комнате ожидание показывает «сбор игроков», а не список")
+	}
+}

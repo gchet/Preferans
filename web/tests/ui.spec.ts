@@ -1443,6 +1443,50 @@ test('rooms: waiting message shows a timer and can be skipped',async({page})=>{
   await expect(roster.locator('#room-gathering [data-room-action="skip-wait"]')).toBeVisible();
 });
 
+test('connection settings offer the deep sleep option only on Android, on by default',async({page,context})=>{
+  await page.goto(url);
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.locator('[data-settings-tab="connection"]').click();
+  await expect(page.locator('[name="deep-sleep"]')).toHaveCount(0);
+  const android=await context.newPage();
+  await android.addInitScript(()=>{(window as any).PreferansAndroid={setKeepAlive(){},powerInfo(){return '';}};});
+  await android.goto(url);
+  await android.getByRole('button',{name:'Настройки',exact:true}).click();
+  await android.locator('[data-settings-tab="connection"]').click();
+  const box=android.locator('[name="deep-sleep"]');
+  await expect(box).toBeChecked();
+  await expect(android.getByText('Закрывать сетевой узел после долгого бездействия')).toBeVisible();
+  await box.uncheck();
+  await saveSettings(android);
+  await android.reload();
+  await android.getByRole('button',{name:'Настройки',exact:true}).click();
+  await android.locator('[data-settings-tab="connection"]').click();
+  await expect(android.locator('[name="deep-sleep"]')).not.toBeChecked();
+});
+test('rooms: the room list shows the wait for the room host and can skip it',async({page})=>{
+  let skipped=0,held=true,sec=20;
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='room-skip-wait'){skipped++;held=false;return route.fulfill({json:{data:null}});}
+    if(q.action==='rooms-list')return route.fulfill({json:{data:{rooms:[]}}});
+    if(q.action.startsWith('voice-'))return route.fulfill({json:{data:q.action==='voice-poll'?[]:null}});
+    const response=await route.fetch(),body=await response.json();
+    if(q.action==='status')Object.assign(body.data,{roomMode:true,connectionSetup:false,room:null,roomSelf:'me',roomOnline:true,roomHeld:held,roomHeldSec:sec});
+    await route.fulfill({response,json:body});
+  });
+  await page.goto(url);
+  const held$=page.locator('#room-held');
+  await expect(held$).toBeVisible();
+  await expect(held$).toContainText('Идёт определение общего сервиса комнат');
+  await expect(held$.locator('.room-wait-timer')).toHaveText('20 с');
+  // через минуту текст объясняет, что происходит
+  sec=65;
+  await expect(held$).toContainText('Лучший ведущий комнат недоступен этому устройству');
+  await expect(held$.locator('.room-wait-timer')).toHaveText('65 с');
+  await held$.getByRole('button',{name:'Не ждать'}).click();
+  await expect.poll(()=>skipped).toBe(1);
+  await expect(held$).toBeHidden();
+});
 test('rooms: directory, lobby, voice controls and default room',async({page})=>{
   await page.setViewportSize({width:1100,height:800});
   let room:any=null,defaultRoom='',catalog:any[]=[];

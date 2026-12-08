@@ -89,6 +89,9 @@ func (a *App) RPC(r Request) (any, error) {
 	case "voice-log":
 		a.LogVoice(r.Message)
 		return nil, nil
+	case "device-log":
+		a.LogDevice(r.Message)
+		return nil, nil
 	case "audio-send":
 		return nil, a.SendAudio(r.Audio)
 	case "audio-poll":
