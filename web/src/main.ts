@@ -722,7 +722,7 @@ function updateCreateLimit(r = appearance.tableRules || defaultRules, target = a
       bots.parentElement!.lastChild!.textContent=t("web.main.text122");
       if(status.roomLocal) {
         bots.disabled=true;
-        document.querySelector('.surface > p')!.textContent=t('web.local.hint');
+        const hint=document.querySelector('.surface > p');if(hint)hint.textContent=t('web.local.hint'); // раньше здесь было «!»: при отсутствии абзаца отрисовка обрывалась и имя не подставлялось
       }
       const players=document.querySelector<HTMLSelectElement>('[name="players"]')!;players.value=String(appearance.playerCount || (status.room!.members.filter(m=>m.online).length===4?4:3));
       roomUI.paint();
@@ -791,6 +791,15 @@ document.addEventListener("change", e => {
   if (!el.closest("#settings-play, #settings-cards, #settings-connection") || !document.querySelector("#settings-form")) return;
   void autosaveSettings();
 });
+// Имя, уже введённое в поле (выбор комнаты или создание стола), но ещё не сохранённое: без этого переключение настроек
+// (например, «Только игра с ботами») заново рисует экран, и имя заменяется сохранённым («Игрок» при первом запуске).
+async function saveTypedName() {
+  const typed = (document.querySelector<HTMLInputElement>('#room-player-name, #create-form [name="name"]')?.value || "").trim();
+  if (typed && typed !== appearance.name) {
+    await rpc("profile", {name: typed});
+    appearance.name = typed;
+  }
+}
 async function autosaveSettings() {
   const form = document.querySelector<HTMLFormElement>("#settings-form");
   if (!form || settingsSaving) return;
@@ -806,6 +815,7 @@ async function autosaveSettings() {
       if (document.querySelector("#settings-form [name=voice-restore]")) voice.setRestoreAfterUnlock(d.has("voice-restore"));
       const serviceCode = String(d.get("room-service-url") || "").trim();
       if (form.querySelector("[name=room-service-url]") && serviceCode !== (appearance.roomServiceURL || "")) await rpc("room-service", {url: serviceCode});
+      await saveTypedName();
       await rpc("appearance", {
         appearance: {
           ...appearance,
@@ -1260,6 +1270,7 @@ document.addEventListener("submit", (e) => {
       if (editable && status.view && (JSON.stringify(tableRules)!==JSON.stringify(status.view.rules || defaultRules) || target!==status.view.target)) {
         await rpc('command', {command:{id:crypto.randomUUID(),revision:status.view.revision,action:'rules',rules:tableRules,target}});
       }
+      await saveTypedName();
       await rpc("appearance", {
         appearance: {
           language,

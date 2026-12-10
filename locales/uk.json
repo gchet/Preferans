@@ -42,7 +42,6 @@
   "web.rules.here_seniority": "За старшинством від здавача",
   "go.cmd.preferans.dev_other.text001": "режим -dev з автоматичним запуском Chrome підтримується лише у Windows; URL: %s",
   "go.cmd.preferans.dev_windows.text001": "Google Chrome не знайдено; URL для відкриття вручну: %s",
-  "go.cmd.preferans.main.text001": "не вдалося визначити каталог оновлень через os.Executable: %v; використовуємо %s",
   "go.cmd.preferans.main.text002": "сервер оновлень не запущено: %v",
   "go.cmd.preferans.window_other.text001": "Ця збірка без WebView. Запустіть із -headless для тестування: %s",
   "go.cmd.preferans.window_windows.text001": "Не вдалося відкрити WebView2. Установіть Microsoft Edge WebView2 Runtime",

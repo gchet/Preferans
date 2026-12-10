@@ -250,9 +250,8 @@ Get-Content .build/releases/v1.0.4/SHA256SUMS.txt
 ~~~
 
 В `Preferans.build.json` должны быть `aiEnabled: false` и SHA-256 скачанного
-`Preferans.exe`. Файл `version.json` в выпуски больше не входит; его по-прежнему пишет
-локальная сборка (`dist/version.json`), и издательский скрипт проверяет по нему версию
-и флаг ИИ перед загрузкой. Скачанные файлы можно
+`Preferans.exe`. Файл `version.json` больше не создаётся: приложение обновляется из
+GitHub Releases по `Preferans.exe`, `Preferans.apk` и `SHA256SUMS.txt`. Скачанные файлы можно
 проверить командами `Get-FileHash -Algorithm SHA256` и сравнить с
 `SHA256SUMS.txt`.
 

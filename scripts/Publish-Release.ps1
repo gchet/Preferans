@@ -78,13 +78,7 @@ try {
         return
     }
 
-    $previousCode = 0
-    $versionPath = Join-Path $projectRoot 'dist/version.json'
-    if (Test-Path -LiteralPath $versionPath) {
-        $previousCode = [long](Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json).versionCode
-    }
-    if (!$VersionCode) { $VersionCode = [int][Math]::Max([DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), $previousCode + 1) }
-    if ($VersionCode -le $previousCode) { throw 'VersionCode должен быть больше кода предыдущей локальной сборки.' }
+    if (!$VersionCode) { $VersionCode = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
     $versionName = $Tag.Substring(1)
     $buildArgs = @('-NoProfile','-File',(Join-Path $projectRoot 'build.ps1'),'-Target','All',
         '-AI',$AI,'-VersionCode',"$VersionCode",'-VersionName',$versionName,'-AndroidSdk',$AndroidSdk,'-Zig',$Zig)
@@ -97,13 +91,8 @@ try {
     if ($LASTEXITCODE -ne 0 -or $afterCommit -ne $sourceCommit -or $dirty.Count) {
         throw 'Исходники изменились во время сборки. Публикация остановлена.'
     }
-    $manifest = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
-    if ($manifest.versionName -ne $versionName -or $manifest.versionCode -ne $VersionCode -or $manifest.apk -ne 'Preferans.apk') {
-        throw 'Манифест Android не соответствует выпускаемой версии.'
-    }
 
     $expectedAI = $AI -eq 'On'
-    if ($manifest.aiEnabled -ne $expectedAI) { throw 'APK AI build flag mismatch.' }
     $windowsMetadata = Get-Content -LiteralPath (Join-Path $projectRoot 'dist/Preferans.build.json') -Raw | ConvertFrom-Json
     $windowsHash = (Get-FileHash -LiteralPath (Join-Path $projectRoot 'dist/Preferans.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($windowsMetadata.aiEnabled -ne $expectedAI -or $windowsMetadata.sha256 -ne $windowsHash) { throw 'Windows AI build flag or binary hash mismatch.' }

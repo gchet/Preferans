@@ -72,6 +72,19 @@ function teethSvg(count: number, left: number, columnWidth: number, direction: "
     `<path class="pool-tooth${toothCoversNumber(first + i * step, lean, label, centre) ? " over-number" : ""}" transform="translate(${(first + i * step).toFixed(1)} 442) rotate(${lean})" d="${toothPath()}"/>`).join("");
 }// Running total after every entry, as players write the pool by hand: 2.10.20.
 // A long record keeps its beginning, then "..", then the last two entries: 2.4.10.12..22.24.
+// In the mountain hundreds are written with the diameter sign, once per hundred and only where the hundreds change
+// (and at the start of every shown piece): 120.124.132 becomes ⌀20.24.32, 220.224.232 becomes ⌀⌀20.24.32.
+const HUNDRED_SIGN = "\u2300";
+function tallyPiece(entries: number[], key: "pool" | "mountain"): string {
+  if (key !== "mountain") return entries.join(".");
+  let previous = 0;
+  return entries.map((x, i) => {
+    const level = x >= 100 ? Math.floor(x / 100) : 0;
+    const sign = level > 0 && (i === 0 || level !== previous) ? HUNDRED_SIGN.repeat(level) : "";
+    previous = level;
+    return sign + (level > 0 ? x % 100 : x);
+  }).join(".");
+}
 export function runningTally(v: ScoreView, key: "pool" | "mountain", seat: number, maxChars: number): string {
   const total = v[key][seat] || 0;
   const entries: number[] = [];
@@ -81,16 +94,16 @@ export function runningTally(v: ScoreView, key: "pool" | "mountain", seat: numbe
     if (x !== 0) { sum += x; entries.push(sum); }
   }
   // Without a matching history (old saves) the plain total is the only honest value.
-  if (entries.length < 2 || sum !== total) return String(total);
-  const full = entries.join(".");
+  if (entries.length < 2 || sum !== total) return tallyPiece([total], key);
+  const full = tallyPiece(entries, key);
   if (full.length <= maxChars || entries.length <= 3) return full;
-  const tail = entries.slice(-2).join(".");
+  const tail = tallyPiece(entries.slice(-2), key);
   let head = 1;
   for (let i = 2; i <= entries.length - 2; i++) {
-    if (`${entries.slice(0, i).join(".")}..${tail}`.length > maxChars) break;
+    if (`${tallyPiece(entries.slice(0, i), key)}..${tail}`.length > maxChars) break;
     head = i;
   }
-  return `${entries.slice(0, head).join(".")}..${tail}`;
+  return `${tallyPiece(entries.slice(0, head), key)}..${tail}`;
 }
 export function remainingMinutes(v: ScoreView): number {
   if (v.stage === 'finished') return 0;

@@ -18,10 +18,10 @@ import (
 // scored on the recorded hands without playing anything: the real result of the option it
 // picks. The biases are fitted on one half of the hands and judged on the other.
 
-func loadAudits(dir string, names []string) ([]bidHandResult, error) {
+func loadAudits(dir string, names []string, file string) ([]bidHandResult, error) {
 	var all []bidHandResult
 	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(dir, "runs", name, "bidaudit.json"))
+		data, err := os.ReadFile(filepath.Join(dir, "runs", name, file))
 		if err != nil {
 			return nil, err
 		}
@@ -98,6 +98,7 @@ func runBidFit(args []string) error {
 	fs := flag.NewFlagSet("bidfit", flag.ExitOnError)
 	runs := fs.String("runs", "", "comma-separated bidaudit run names to pool")
 	dir := fs.String("dir", ".lab", "lab directory")
+	file := fs.String("file", "bidaudit.json", "results file of the runs (bidaudit.json, or discardaudit.json)")
 	apply := fs.String("apply", "", "also judge these fixed biases on the pooled hands, e.g. bias8=6,bias9=3 (use hands that were not used to fit them)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -105,7 +106,7 @@ func runBidFit(args []string) error {
 	if *runs == "" {
 		return fmt.Errorf("need -runs name[,name...]")
 	}
-	rs, err := loadAudits(*dir, strings.Split(*runs, ","))
+	rs, err := loadAudits(*dir, strings.Split(*runs, ","), *file)
 	if err != nil {
 		return err
 	}

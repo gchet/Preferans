@@ -413,10 +413,28 @@ func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, 
 	return Command{Action: "bid", Contract: &chosen}, true
 }
 
+// simDiscardOption is a discard (the cards at positions I and J of the 12-card hand) with the final contract and its simulated value.
+type simDiscardOption struct {
+	I, J     int
+	Contract Contract
+	Value    float64
+}
+
 // simDiscard chooses the discard and the final contract by simulation.
 func simDiscard(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, bool) {
-	if v.Stage != "discard" || v.Bid == nil || v.Bid.Misere || len(v.Hand) != 12 {
+	ranking, ok := simDiscardRanking(ctx, opt, v, seed)
+	if !ok || len(ranking) == 0 {
 		return Command{}, false
+	}
+	best := ranking[0]
+	contract := best.Contract
+	return Command{Action: "declare", Contract: &contract, Cards: []Card{v.Hand[best.I], v.Hand[best.J]}}, true
+}
+
+// simDiscardRanking values the most promising discards with their final contracts, best first. The bool is false when the stage is not covered or the context ends first.
+func simDiscardRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]simDiscardOption, bool) {
+	if v.Stage != "discard" || v.Bid == nil || v.Bid.Misere || len(v.Hand) != 12 {
+		return nil, false
 	}
 	contracts := v.Contracts
 	if len(contracts) == 0 {
@@ -450,7 +468,7 @@ func simDiscard(ctx context.Context, opt *SimOptions, v View, seed int64) (Comma
 		}
 	}
 	if len(cands) == 0 {
-		return Command{}, false
+		return nil, false
 	}
 	sort.SliceStable(cands, func(a, b int) bool { return cands[a].pre > cands[b].pre })
 	if len(cands) > opt.TopK {
@@ -469,11 +487,10 @@ func simDiscard(ctx context.Context, opt *SimOptions, v View, seed int64) (Comma
 		i, j, suit int
 	}
 	played := map[key][][4]int{}
-	bestValue := math.Inf(-1)
-	best := cands[0]
+	ranking := make([]simDiscardOption, 0, len(cands))
 	for _, cand := range cands {
 		if ctx.Err() != nil {
-			return Command{}, false
+			return nil, false
 		}
 		k := key{cand.i, cand.j, cand.contract.Suit}
 		results, ok := played[k]
@@ -494,12 +511,10 @@ func simDiscard(ctx context.Context, opt *SimOptions, v View, seed int64) (Comma
 		for _, taken := range results {
 			total += e.score(cand.contract, me, taken, simBothWhist)[me]
 		}
-		if mean := total / float64(len(results)); mean > bestValue {
-			bestValue, best = mean, cand
-		}
+		ranking = append(ranking, simDiscardOption{I: cand.i, J: cand.j, Contract: cand.contract, Value: total / float64(len(results))})
 	}
-	contract := best.contract
-	return Command{Action: "declare", Contract: &contract, Cards: []Card{v.Hand[best.i], v.Hand[best.j]}}, true
+	sort.SliceStable(ranking, func(a, b int) bool { return ranking[a].Value > ranking[b].Value })
+	return ranking, true
 }
 
 // simWhist decides whist or pass in the "defend" stage by simulation. The lab

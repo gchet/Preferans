@@ -15,7 +15,7 @@ Zig, JDK 17, Android SDK 36 и NDK. Gradle 8.13 закреплён Wrapper в an
 ./build.ps1 -Target Windows -AI Off -WindowsOutput dist/Preferans-NoAI.exe
 ~~~
 
-Результаты: dist/Preferans.exe, dist/Preferans.apk и dist/version.json.
+Результаты: dist/Preferans.exe и dist/Preferans.apk.
 Имена и параметры -AI, -SkipWeb и -Emulator сохранены.
 APK по-прежнему подписывается существующим debug-ключом. Не удаляйте его:
 другой ключ не позволит обновить уже установленное приложение поверх старого.

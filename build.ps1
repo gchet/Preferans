@@ -96,6 +96,5 @@ if ($Target -in @('All','Android')) {
         if (!$Gradle) { $Gradle = Join-Path $PSScriptRoot 'android/gradlew.bat' }
         & $Gradle -p android "-PpreferansAbi=$androidAbi" "-PpreferansVersionCode=$VersionCode" "-PpreferansVersionName=$VersionName" assembleDebug --console=plain; Check
         Copy-Item -LiteralPath android/app/build/outputs/apk/debug/app-debug.apk -Destination (Join-Path 'dist' $apkName)
-        [ordered]@{versionCode=$VersionCode; versionName=$VersionName; apk=$apkName; aiEnabled=$aiEnabled} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path 'dist' 'version.json') -Encoding utf8NoBOM
     } finally { $env:ANDROID_HOME=$oldSDK; $env:ANDROID_NDK_HOME=$oldNDK; $env:PATH=$oldPath }
 }

@@ -2557,6 +2557,34 @@ test('pool and mountain show a running tally like a handwritten score sheet', as
   await expect(page.locator('.pool-mountain').first()).toHaveText(/(^|[^.\d])72$/);
 });
 
+test('mountain hundreds are written with the diameter sign', async ({page}) => {
+  await page.route('http://signaling.example.org:8080/**', route => route.fulfill({json:{}}));
+  await page.goto(url);
+  await page.getByLabel('Боты для отладки').check();
+  await clickIdle(page, page.getByRole('button',{name:'Создать стол →'}));
+  await clickIdle(page, page.getByRole('button',{name:'Готов',exact:true}));
+  await startGame(page, page.getByRole('button',{name:'Начать партию',exact:true}));
+  await expect(page.locator('.hand .card')).toHaveCount(10);
+  const entry = (mountain: number[]) => ({round:1,label:'x',pool:[0,0,0],mountain,whists:[[0,0,0],[0,0,0],[0,0,0]]});
+  await page.route('**/api', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (route.request().postDataJSON().action === 'status') {
+      const v = body.data.view;
+      Object.assign(v,{revision:1001,pool:[0,0,0],mountain:[132,232,0],whists:[[0,0,0],[0,0,0],[0,0,0]],results:[0,0,0],
+        history:[entry([120,220,0]),entry([4,4,0]),entry([8,8,0])]});
+    }
+    await route.fulfill({response,json:body});
+  });
+  await page.reload();
+  await expect(page.locator('.pool-mountain').first()).toHaveText(/⌀20\.24\.32$/);
+  await expect(page.locator('.pool-mountain').nth(1)).toHaveText(/⌀⌀20\.24\.32$/);
+  // Plain totals stay as they are when the dots are switched off.
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.locator('[name="pool-dots"]').uncheck();
+  await expect(page.locator('.pool-mountain').first()).toHaveText(/(^|[^.\d⌀])132$/);
+  await expect(page.locator('.pool-mountain').nth(1)).toHaveText(/(^|[^.\d⌀])232$/);
+});
 test('teeth are added and removed one by one from the tooth button in my whist area', async ({page}) => {
   await page.route('http://signaling.example.org:8080/**', route => route.fulfill({json:{}}));
   await page.goto(url);
@@ -2668,6 +2696,16 @@ test('settings: the Play tab saves on change, the Save button stays on the Rules
   await expect(page.locator('[name="debug-play"]')).toBeChecked();
 });
 
+test('rooms: local-only toggle keeps the name typed in the room picker', async ({page}) => {
+  await page.goto(url);
+  await page.locator('#room-player-name').fill('Гена');
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.locator('#settings-play [name="local-only"]').check();
+  await page.waitForTimeout(600);
+  await expect(page.locator('body')).not.toHaveClass(/busy/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#create-form [name="name"]')).toHaveValue('Гена');
+});
 test('voice boost setting is hidden outside the Android app', async ({page}) => {
   await page.goto(url);
   await page.getByRole('button',{name:'Настройки',exact:true}).click();

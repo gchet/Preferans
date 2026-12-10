@@ -19,7 +19,7 @@
 ~~~powershell
 pwsh ./build.ps1 -Target All -Public -AI Off
 ~~~
-Результат: dist/Preferans.exe, dist/Preferans.apk и dist/version.json. Для Windows нужен WebView2 Runtime; для Android — Android 8+ и ARM64. APK пока сохраняет существующую debug-подпись.
+Результат: dist/Preferans.exe и dist/Preferans.apk. Для Windows нужен WebView2 Runtime; для Android — Android 8+ и ARM64. APK пока сохраняет существующую debug-подпись.
 
 Публичная сборка не содержит адресов личного сервера. Настройте свой сервер комнат и TURN в приложении или включите **Только игра с ботами (без интернета)**. Общедоступный сервер проектом не предоставляется. Личные значения разработчика задаются в игнорируемом project.local.json.
 

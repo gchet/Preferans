@@ -42,7 +42,6 @@
   "web.rules.here_seniority": "By seniority from the dealer",
   "go.cmd.preferans.dev_other.text001": "-dev mode with automatic Chrome launch is only supported on Windows; URL: %s",
   "go.cmd.preferans.dev_windows.text001": "Google Chrome not found; URL to open manually: %s",
-  "go.cmd.preferans.main.text001": "could not determine the update directory using os.Executable: %v; using %s",
   "go.cmd.preferans.main.text002": "update server not started: %v",
   "go.cmd.preferans.window_other.text001": "This build has no WebView. Run with -headless for testing: %s",
   "go.cmd.preferans.window_windows.text001": "Could not open WebView2. Install Microsoft Edge WebView2 Runtime",

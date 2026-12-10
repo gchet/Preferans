@@ -19,7 +19,7 @@ Run from the project root:
 ~~~powershell
 pwsh ./build.ps1 -Target All -Public -AI Off
 ~~~
-Outputs: dist/Preferans.exe, dist/Preferans.apk and dist/version.json. Windows requires WebView2 Runtime; Android requires Android 8+ and ARM64. APKs currently use the existing debug signing scheme.
+Outputs: dist/Preferans.exe and dist/Preferans.apk. Windows requires WebView2 Runtime; Android requires Android 8+ and ARM64. APKs currently use the existing debug signing scheme.
 
 Public builds contain no personal server defaults. Configure your own room-service URL and TURN credentials in the app, or select **Bots only (offline)**. This project does not provide a public server. Developer-specific defaults belong in ignored project.local.json; see [build instructions](docs/BUILD.md).
 
