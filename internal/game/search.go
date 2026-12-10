@@ -25,12 +25,31 @@ type SearchOptions struct {
 	// hand. Zero leaves the deals equally likely.
 	Belief      float64
 	DiscardBeta float64
+	// DefendSim values passing by simulating the defence of the contract somebody has bid
+	// already, instead of taking it for PassValue (see simDefendValue). BidSigma weighs the
+	// deals sampled for bidding by how likely the other seats' calls were for their hands.
+	// Both need the auction history, which the situation carries.
+	DefendSim float64
+	BidSigma  float64
+	// UseEval takes the strength estimate of the bidding model from the trained hand evaluator
+	// (see eval10.go) instead of handTricks. EvalCalibrate puts its numbers on the handTricks
+	// scale, which is what every threshold around the estimate was tuned on: the bare network is
+	// worse than the heuristic because of the scale alone.
+	UseEval       bool
+	EvalCalibrate bool
+	// PassExitStreak makes the pass-value model respect the pass-exit level after a raspasy
+	// (see SimOptions.PassExitStreak).
+	PassExitStreak bool
 	// Enumerate is the largest number of deals listed and all searched, when the unknown
 	// cards allow so few; above Samples it lets the late game be solved over every deal.
 	Enumerate int
 	// LegacyTie restores the old choice between equally valued moves (always low, lead the
 	// top), to measure the new one against it.
 	LegacyTie bool
+	// EarlyExit stops the card search as soon as a long run of sampled deals all prefer the
+	// same move, instead of spending the whole time budget. It saves seconds on obvious
+	// moves and changes nothing else in the search.
+	EarlyExit bool
 }
 type SearchStats struct {
 	Samples int
@@ -59,7 +78,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 		}
 	}
 	if v.Stage != "play" && options.SimSamples > 0 {
-		if simulated, samples, ok := simBotCommand(ctx, v, options.Seed, options.SimSamples, options.OwnWhist); ok {
+		if simulated, samples, ok := simBotCommand(ctx, situation, options); ok {
 			stats.Samples = samples
 			stats.Elapsed = time.Since(start)
 			return simulated, stats
@@ -83,12 +102,29 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	// With few unknown cards the deals can be listed: every one is searched once and the
 	// choice rests on the exact average instead of on a sample of it.
 	all, weights, listed := sampler.enumerate(max(options.Samples, options.Enumerate), rng, options)
-	if !listed && sampler.weighs(options) {
-		all, listed = sampler.weightedSample(options.Samples, rng, options)
-	}
+	// Plausibility weights are drawn with the deal, not over a pool built in advance: the
+	// weighting is the expensive part of a sample, and building the whole pool before the
+	// search began made an early exit pointless (the clock went on the pool, not the play).
+	weighted := !listed && sampler.weighs(options)
 	target := options.Samples
 	if listed {
 		target = len(all)
+	}
+	// The exit needs a clear lead, seen twice in a row: the best move's mean must be far
+	// from the second's relative to how noisy both are. A close decision keeps the whole
+	// budget however long that takes, and a short search keeps it too: the test itself
+	// needs enough deals to say anything. A raspasy (pass) deal keeps it as well: with no
+	// trump and no contract the exact number of tricks is what the whole result rests on,
+	// and the measured cost of cutting that search short was higher than elsewhere.
+	early := options.EarlyExit && !v.AllPass && target >= 64
+	earlyFrom := max(24, min(64, target/8))
+	leader := -1
+	// The exit test looks at the plain sample values: the plausibility weights can be so
+	// skewed that the effective sample size is tiny, and a test on them would never fire.
+	var sums, squares []float64
+	if early {
+		sums = make([]float64, len(v.Legal))
+		squares = make([]float64, len(v.Legal))
 	}
 	for stats.Samples < target && ctx.Err() == nil {
 		var position searchPosition
@@ -98,6 +134,10 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 			position = all[stats.Samples]
 			if weights != nil {
 				weight = weights[stats.Samples]
+			}
+		} else if weighted {
+			if position, weight, valid = sampler.sampleWeighted(rng, options); !valid {
+				break
 			}
 		} else if position, valid = sampler.sample(rng); !valid {
 			break
@@ -137,8 +177,50 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 		}
 		for i, value := range values {
 			totals[i] += weight * value
+			if early {
+				sums[i] += value
+				squares[i] += value * value
+			}
 		}
 		stats.Samples++
+		if early && stats.Samples%8 == 0 && stats.Samples >= earlyFrom {
+			n := float64(stats.Samples)
+			best := 0
+			for i := 1; i < len(sums); i++ {
+				if sums[i] > sums[best] {
+					best = i
+				}
+			}
+			second := -1
+			for i := 0; i < len(sums); i++ {
+				if i != best && (second < 0 || sums[i] > sums[second]) {
+					second = i
+				}
+			}
+			if second >= 0 {
+				mean := func(i int) float64 { return sums[i] / n }
+				variance := func(i int) float64 {
+					m := mean(i)
+					return math.Max(0, squares[i]/n-m*m)
+				}
+				gap := mean(best) - mean(second)
+				se := math.Sqrt((variance(best) + variance(second)) / n)
+				// The weighted totals decide the move; the plain means only say that the
+				// evidence is clear. The same move must have led at the previous check too.
+				if gap > 0.05 && gap > 4*se {
+					weightedBest := 0
+					for i := 1; i < len(totals); i++ {
+						if totals[i] > totals[weightedBest]+1e-9 {
+							weightedBest = i
+						}
+					}
+					if weightedBest == best && leader == best {
+						break
+					}
+					leader = weightedBest
+				}
+			}
+		}
 	}
 	if stats.Samples > 0 {
 		best := 0

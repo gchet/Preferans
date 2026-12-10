@@ -47,6 +47,47 @@ type SimOptions struct {
 	// LevelBias is added to the simulated value of a contract of level 6 to 10 (index
 	// level-6): the calibration found by comparing the simulation with real results.
 	LevelBias [5]float64
+	// DefendSim, when positive, values passing by simulating the defence of the contract
+	// somebody has bid already (simDefendValue) instead of PassValue. It needs the auction
+	// history and only covers three-player deals; zero keeps the old estimate.
+	//
+	// OwnWhist says whether the defence the value describes is a whist: a bot that passes on
+	// whists scores nothing from defending, so the defence value would price a deal it never
+	// plays, and DefendSim is ignored (the pass is worth PassValue, zero by default). The
+	// application sets this from the host's setting; the lab sets it with ownwhist=1.
+	OwnWhist  bool
+	DefendSim float64
+	// UseEval takes every trick estimate of the bidding model from the trained hand evaluator
+	// (eval10) instead of handTricks. The lab sets it with eval10=1; the application leaves it
+	// off until a measurement shows the evaluator is better. EvalBid and EvalDiscard take the
+	// estimate from the evaluator on one side only, to find where it helps and where it hurts.
+	UseEval     bool
+	EvalBid     bool
+	EvalDiscard bool
+	// EvalCalibrate puts the evaluator's estimate back on the handTricks scale, on which every
+	// threshold and the discard deficit were tuned. The map is monotone, so it changes no
+	// ordering; it only restores the meaning of the constants around the estimate.
+	EvalCalibrate bool
+	// PassFallback restores the behaviour before the pass was left to the simulation: when the
+	// best contract does not beat the price of passing, the command goes back to the heuristic
+	// bidder instead of passing. The lab sets it with passfallback=1 to measure what the
+	// simulation's own pass decision is worth; the application never sets it.
+	PassFallback bool
+	// BidSigma is the width in tricks of the model that says how likely the calls of the
+	// other seats were for their sampled hands (see simAuctionWeight): the sample is then
+	// weighted by that likelihood instead of being taken at face value. Zero ignores the
+	// auction and draws the deals uniformly.
+	BidSigma float64
+	// PassExitStreak makes the pass-value model respect the rule that after a raspasy only a
+	// bid of PassExit or higher (a misere too) can interrupt it: a later seat that would open
+	// at six is then assumed to pass, because six is no longer legal. Without it the model
+	// assumes the plain six-level bar and so overestimates the chance that somebody will take
+	// the deal away, which makes passing look cheaper than it is after a raspasy.
+	//
+	// Measured in sessions of 200 deals at the application's bidding settings: it changes 4 to
+	// 7 auctions of 200 and is worth -0.30 +- 0.28 points a deal, so it is not used. The high
+	// all-pass rate after a raspasy is the rule itself (only a seven can enter), not the model.
+	PassExitStreak bool
 }
 
 // simPassPenalty is the extra loss, in points, of passing with this many aces: the mean
@@ -58,6 +99,21 @@ var simPassPenalty = [5]float64{0, 0, 1.0, 2.5, 6}
 // DefaultSimOptions returns the parameters that the lab found to be a plateau.
 func DefaultSimOptions() SimOptions {
 	return SimOptions{Samples: 60, Margin: 0, PassValue: 0, TopK: 12, WhistMin: 0}
+}
+
+// simTricks is the trick estimate the bidding model works with: the trained evaluator when the
+// options ask for it and its weights are usable, handTricks otherwise. Both are in tricks, so
+// the thresholds calibrated on handTricks keep their meaning.
+func simTricks(opt *SimOptions, bidSide bool, hand []Card, trump int) float64 {
+	if opt.UseEval || (bidSide && opt.EvalBid) || (!bidSide && opt.EvalDiscard) {
+		if value, ok := eval10Tricks(hand, trump); ok {
+			if opt.EvalCalibrate {
+				return 0.611*value + 1.707
+			}
+			return value
+		}
+	}
+	return handTricks(hand, trump)
 }
 
 // simPoints converts one ResultNumerators entry to points. The numerators have the
@@ -259,7 +315,7 @@ func simBeliefWeight(opt *SimOptions, hand []Card, c Contract) float64 {
 	if opt.Belief <= 0 || c.Suit < 0 || c.Suit > 4 {
 		return 1
 	}
-	d := handTricks(hand, c.Suit) - (float64(c.Level) + opt.BeliefShift)
+	d := simTricks(opt, true, hand, c.Suit) - (float64(c.Level) + opt.BeliefShift)
 	return math.Exp(-d * d / (2 * opt.Belief * opt.Belief))
 }
 
@@ -269,13 +325,19 @@ func simBeliefWeight(opt *SimOptions, hand []Card, c Contract) float64 {
 // ends first, or when simulation has nothing better than the default bot; the
 // caller then uses BotCommand. The int is the number of samples evaluated. The
 // bots of the deal pass when asked to whist; simBotCommand takes the other case.
-func SimBotCommand(ctx context.Context, v View, seed int64, samples int) (Command, int, bool) {
-	return simBotCommand(ctx, v, seed, samples, false)
+func SimBotCommand(ctx context.Context, situation BotSituation, seed int64, samples int) (Command, int, bool) {
+	return simBotCommand(ctx, situation, SearchOptions{Seed: seed, SimSamples: samples})
 }
 
-// simBotCommand is SimBotCommand for bots that whist (ownWhist) or pass on whists.
-func simBotCommand(ctx context.Context, v View, seed int64, samples int, ownWhist bool) (Command, int, bool) {
+// simBotCommand is SimBotCommand for the options of a decision: SimSamples sampled deals,
+// OwnWhist, and the inference weights the application asks for.
+func simBotCommand(ctx context.Context, situation BotSituation, options SearchOptions) (Command, int, bool) {
+	v := situation.View
+	seed, ownWhist := options.Seed, options.OwnWhist
 	opt := DefaultSimOptions()
+	opt.DefendSim, opt.BidSigma, opt.OwnWhist = options.DefendSim, options.BidSigma, ownWhist
+	opt.UseEval, opt.EvalCalibrate = options.UseEval, options.EvalCalibrate
+	opt.PassExitStreak = options.PassExitStreak
 	// Passing is valued by simulating the all-pass deal of the concrete hand instead of the
 	// table by aces (the table was worth +0.095 points a deal over a bare pass; the simulation
 	// with the level calibration below beat the table by +0.192 +- 0.074 points a deal over
@@ -293,14 +355,14 @@ func simBotCommand(ctx context.Context, v View, seed int64, samples int, ownWhis
 		opt.LevelBias[2] = 6
 		opt.LevelBias[3] = 3
 	}
-	if samples > 0 {
-		opt.Samples = samples
+	if options.SimSamples > 0 {
+		opt.Samples = options.SimSamples
 	}
 	var command Command
 	var ok bool
 	switch v.Stage {
 	case "auction":
-		command, ok = simBid(ctx, &opt, v, seed)
+		command, ok = simBid(ctx, &opt, v, situation.Auction, seed)
 	case "discard":
 		command, ok = simDiscard(ctx, &opt, v, seed)
 	}
@@ -336,8 +398,10 @@ type simRanked struct {
 }
 
 // simBidRanking values every ordinary contract the bidder may bid, best first. The bool is
-// false when the stage is not covered or the context ends first.
-func simBidRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]simRanked, bool) {
+// false when the stage is not covered or the context ends first. The auction history weighs
+// the sampled deals: a deal in which the seats that passed hold strong hands and the seat
+// that bid holds a weak one is not what the bidding says, so it counts for less.
+func simBidRanking(ctx context.Context, opt *SimOptions, v View, auction []AuctionCall, seed int64) ([]simRanked, bool) {
 	if v.Stage != "auction" || len(v.Hand) != 10 {
 		return nil, false
 	}
@@ -348,6 +412,7 @@ func simBidRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]
 	// tricks[sample][suit][noTalon] for the bidder
 	type tricks [5][2][4]int
 	samples := make([]tricks, 0, opt.Samples)
+	weights := make([]float64, 0, opt.Samples)
 	for s := 0; s < opt.Samples; s++ {
 		if ctx.Err() != nil {
 			return nil, false
@@ -366,19 +431,37 @@ func simBidRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]
 			}
 		}
 		samples = append(samples, t)
+		weights = append(weights, simAuctionWeight(opt, e.seats(me, mine, simMask(a), simMask(b)), auction, me))
 	}
 	value := func(contract Contract, suit int) float64 {
 		noTalon := 0
 		if contract.NoTalon {
 			noTalon = 1
 		}
-		total := 0.0
-		for _, t := range samples {
-			cc := contract
-			cc.Suit = suit
-			total += e.score(cc, me, t[suit][noTalon], simBothWhist)[me]
+		cc := contract
+		cc.Suit = suit
+		total, weight := 0.0, 0.0
+		// The defence here is a proxy objective, not the real table: with nobody whisting the
+		// declarer's score is the same whether he takes six tricks or ten, so the simulated value
+		// stops telling good contracts from bad ones (the lab measured it 0.350 +- 0.123 points a
+		// deal worse than the whistling model). Whisting defenders keep the objective smooth, and
+		// the level biases below calibrate it to opponents who pass.
+		for i, t := range samples {
+			total += weights[i] * e.score(cc, me, t[suit][noTalon], simBothWhist)[me]
+			weight += weights[i]
 		}
-		return total / float64(len(samples))
+		if weight > 0 {
+			return total / weight
+		}
+		// Everything the auction says is implausible: the plain average is better than nothing.
+		for _, t := range samples {
+			total += e.score(cc, me, t[suit][noTalon], simBothWhist)[me]
+			weight++
+		}
+		if weight <= 0 {
+			return math.Inf(-1)
+		}
+		return total / weight
 	}
 	var ranked []simRanked
 	for _, contract := range v.Contracts {
@@ -402,15 +485,34 @@ func simBidRanking(ctx context.Context, opt *SimOptions, v View, seed int64) ([]
 	return ranked, true
 }
 
-func simBid(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, bool) {
-	ranked, ok := simBidRanking(ctx, opt, v, seed)
-	pass := simPassBaseline(ctx, opt, v, seed)
-	if !ok || len(ranked) == 0 || ranked[0].Value <= pass+opt.Margin {
-		// Simulation covers ordinary contracts only: the misere rule and passing stay with BotCommand.
+func simBid(ctx context.Context, opt *SimOptions, v View, auction []AuctionCall, seed int64) (Command, bool) {
+	ranked, ok := simBidRanking(ctx, opt, v, auction, seed)
+	if !ok || len(ranked) == 0 {
 		return Command{}, false
 	}
-	chosen := stepBid(v.Contracts, ranked[0].Contract)
-	return Command{Action: "bid", Contract: &chosen}, true
+	if pass := simPassBaseline(ctx, opt, v, auction, seed); ranked[0].Value > pass+opt.Margin {
+		chosen := stepBid(v.Contracts, ranked[0].Contract)
+		return Command{Action: "bid", Contract: &chosen}, true
+	} else if opt.PassFallback {
+		return Command{}, false
+	}
+	// The simulation covers ordinary contracts only, so misere keeps the default bot's rule:
+	// a hand with few holes goes for it. Everything else is a pass, not a fallback to the
+	// heuristic bidder, which would bid the same hands the simulation has just valued.
+	if misereRisk(v.Hand) < 1.6 {
+		for _, contract := range v.Contracts {
+			if contract.Misere {
+				chosen := contract
+				return Command{Action: "bid", Contract: &chosen}, true
+			}
+		}
+	}
+	for _, action := range v.Actions {
+		if action == "pass" {
+			return Command{Action: "pass"}, true
+		}
+	}
+	return Command{}, false
 }
 
 // simDiscardOption is a discard (the cards at positions I and J of the 12-card hand) with the final contract and its simulated value.
@@ -461,7 +563,7 @@ func simDiscardRanking(ctx context.Context, opt *SimOptions, v View, seed int64)
 				if contract.Misere || contract.Rank() < v.Bid.Rank() || contract.Suit < 0 || contract.Suit > 4 {
 					continue
 				}
-				tricks := handTricks(hand, contract.Suit)
+				tricks := simTricks(opt, false, hand, contract.Suit)
 				deficit := math.Max(0, float64(contract.Level)+0.25-tricks)
 				cands = append(cands, candidate{i, j, contract, tricks + float64(contract.Level)*0.1 - deficit*4})
 			}

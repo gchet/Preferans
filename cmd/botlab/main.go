@@ -36,14 +36,20 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "compare":
+		err = runCompare(os.Args[2:])
 	case "eval":
 		err = runEval(os.Args[2:])
+	case "session":
+		err = runSession(os.Args[2:])
 	case "bidaudit":
 		err = runBidAudit(os.Args[2:])
 	case "discardaudit":
 		err = runDiscardAudit(os.Args[2:])
 	case "bidfit":
 		err = runBidFit(os.Args[2:])
+	case "gen":
+		err = runGen(os.Args[2:])
 	case "hint":
 		err = runHint(os.Args[2:])
 	case "table":
@@ -70,9 +76,11 @@ func usage() {
 
 commands:
   eval     play paired deals, X at seat 0 against two Y bots and the other way round
+  session  play deals one after another on one table, carrying pool, mountain and pass streak
   bidaudit compare the bot's first bid with the real value of the alternatives, by playing whole deals
   discardaudit  compare the bot's discard with its best alternatives by real results (play the deal out for each)
   bidfit   calibrate the bid offline from bidaudit runs (needs the records bidaudit now keeps)
+  gen      solve random deals exactly and write the dataset of a hand evaluator
   audit    find ace-and-one-small-card decisions and compare the bot with a much larger search
   table    print reference tables of deal results (all-pass deals and the ways out of them)
   report   print the table of all recorded runs
@@ -231,6 +239,12 @@ feed:
 	params.Interrupted = ctx.Err() != nil
 
 	diffs := map[string][]float64{}
+	type dealRow struct {
+		Seed int64   `json:"seed"`
+		Kind string  `json:"kind"`
+		Diff float64 `json:"diff"`
+	}
+	var perDeal []dealRow
 	var failures []string
 	for d := 0; d < *deals; d++ {
 		seed := int64(*first + d + 1)
@@ -246,6 +260,7 @@ feed:
 		diff := a.Points(0) - b.Points(0)
 		diffs["all"] = append(diffs["all"], diff)
 		diffs[a.Kind] = append(diffs[a.Kind], diff)
+		perDeal = append(perDeal, dealRow{Seed: seed, Kind: "all", Diff: diff})
 		params.Finished++
 	}
 	var stats []stat
@@ -272,6 +287,19 @@ feed:
 	params.Seconds = time.Since(started).Seconds()
 	writeJSON(filepath.Join(runDir, "params.json"), params)
 	writeJSON(filepath.Join(runDir, "metrics.json"), stats)
+	// Per-deal results let two runs over the same seeds be compared deal by deal, which is
+	// much tighter than comparing their means: the deal-to-deal spread cancels out.
+	if file, err := os.Create(filepath.Join(runDir, "deals.jsonl")); err == nil {
+		enc := json.NewEncoder(file)
+		for _, row := range perDeal {
+			if err := enc.Encode(row); err != nil {
+				break
+			}
+		}
+		file.Close()
+	} else {
+		logf("no per-deal file: %v", err)
+	}
 	if err := appendIndex(*dir, params, stats); err != nil {
 		return err
 	}

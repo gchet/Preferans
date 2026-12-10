@@ -79,7 +79,8 @@ func TestSimBotCommandHonoursCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, ok := SimBotCommand(ctx, s.View(s.Actor()), 1, 8); ok {
+	situation, _ := s.BotChoices(s.Actor(), nil)
+	if _, _, ok := SimBotCommand(ctx, situation, 1, 8); ok {
 		t.Fatal("cancelled context still produced a simulated decision")
 	}
 }
@@ -122,7 +123,8 @@ func TestSimBotCommandBidsAStrongHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	seat := LabFirstBidder(s)
-	command, samples, ok := SimBotCommand(context.Background(), s.View(seat), 1, 30)
+	situation, _ := s.BotChoices(seat, nil)
+	command, samples, ok := SimBotCommand(context.Background(), situation, 1, 30)
 	if !ok || samples == 0 || command.Action != "bid" || command.Contract == nil {
 		t.Fatalf("a hand of four aces and four kings did not bid: %+v (ok %v)", command, ok)
 	}

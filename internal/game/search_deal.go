@@ -209,6 +209,17 @@ func (d *searchSampler) sample(rng *rand.Rand) (searchPosition, bool) {
 	return d.build(allocated, len(d.talonSlots) == 2 && rng.Intn(2) == 1), true
 }
 
+// sampleWeighted is sample with the plausibility weight of the drawn deal, so that the
+// caller can weigh it without building a pool of candidates first.
+func (d *searchSampler) sampleWeighted(rng *rand.Rand, opt SearchOptions) (searchPosition, float64, bool) {
+	allocated, ok := d.sampleAlloc(rng)
+	if !ok {
+		return d.base, 0, false
+	}
+	weight := d.weight(allocated, opt)
+	return d.build(allocated, len(d.talonSlots) == 2 && rng.Intn(2) == 1), weight, true
+}
+
 // sampleAlloc deals the unknown cards at random among the slots that can still take them.
 func (d *searchSampler) sampleAlloc(rng *rand.Rand) ([6]uint32, bool) {
 	if d.completions == nil {

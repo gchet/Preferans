@@ -19,6 +19,9 @@ var Interface struct {
 	LocalBotEnumerateLimit     int     `json:"localBotEnumerateLimit"`
 	LocalBotBelief             float64 `json:"localBotBelief"`
 	LocalBotDiscardBeta        float64 `json:"localBotDiscardBeta"`
+	LocalBotDefendSim          float64 `json:"localBotDefendSim"`
+	LocalBotBidSigma           float64 `json:"localBotBidSigma"`
+	LocalBotEval10             bool    `json:"localBotEval10"`
 	RoomRequestTimeoutMs       int     `json:"roomRequestTimeoutMs"`
 	RoomPollIntervalMs         int     `json:"roomPollIntervalMs"`
 	PartyCatalogIntervalMs     int     `json:"partyCatalogIntervalMs"`

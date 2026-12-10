@@ -17,7 +17,10 @@ type LabSim = SimOptions
 func DefaultLabSim() LabSim { return DefaultSimOptions() }
 
 func labBidSim(opt *LabSim) LabHook {
-	return func(c LabContext) (Command, bool) { return simBid(context.Background(), opt, c.View, c.Seed) }
+	return func(c LabContext) (Command, bool) {
+		situation := c.Situation()
+		return simBid(context.Background(), opt, situation.View, situation.Auction, c.Seed)
+	}
 }
 
 func labDiscardSim(opt *LabSim) LabHook {
@@ -32,6 +35,7 @@ func labWhistSim(opt *LabSim) LabHook {
 //
 //	samples, exact, ms   card-play search settings
 //	oldtie=1             choose between equally valued moves the old way (low, top of a sequence)
+//	early=1              stop the card search while one move leads by a clear margin
 //	enum=N               list and search every deal when there are at most N (late game)
 //	pbelief=S            weigh deals by how well the declarer's whole hand fits the contract (width S in tricks)
 //	pdiscard=B           weigh deals by how likely the declarer kept the stronger hand when discarding (sharpness B)
@@ -45,6 +49,18 @@ func labWhistSim(opt *LabSim) LabHook {
 //	belief, beliefshift  weight sampled declarer hands by how well they fit the bid (sigma, centre shift)
 //	endgame=N            play sampled deals out exactly once N cards or fewer remain
 //	passaces=S           lower the value of passing with several aces by S times a table of losses
+//	eval10=1             estimate tricks with the trained hand evaluator instead of handTricks
+//	eval10bid=1          the same, in the bid-side model only (pass value, belief)
+//	eval10discard=1      the same, in the discard pruning only
+//	evalcal=1            put the estimator's numbers back on the handTricks scale (monotone, keeps order)
+//	passfallback=1       when the best contract does not beat the price of passing, leave the
+//	                     decision to the heuristic bidder, as the bot did before the simulation
+//	                     decided the pass itself (the baseline that change is measured against)
+//	streakexit=1         the pass-value model respects the pass-exit level: after a raspasy a
+//	                     later seat enters at the pass-exit level, not at six, as the rules say
+//	ownwhist=1           the bid-side model assumes the bot whists when defending (default: it passes, so the defence is worth nothing and defendsim is inert)
+//	defendsim=W          value passing by simulating the defence of the contract already bid (1 = fully)
+//	bidsigma=S           weigh sampled deals by how likely the other seats' calls were for their hands (tricks)
 //	passsim=W            value passing by simulating the all-pass deal of the hand (1 = fully, replaces passaces)
 //	passshift=S          tricks threshold shift at which a later bidder is assumed to bid (passsim)
 //	bias6..bias10=B      add B points to the simulated value of contracts of that level (calibration)
@@ -109,8 +125,24 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Search.ExactCards = int(number)
 		case "ms":
 			p.Search.Msec = int(number)
+		case "eval10":
+			p.Sim.UseEval = number != 0
+		case "eval10bid":
+			p.Sim.EvalBid = number != 0
+		case "eval10discard":
+			p.Sim.EvalDiscard = number != 0
+		case "evalcal":
+			p.Sim.EvalCalibrate = number != 0
+		case "passfallback":
+			p.Sim.PassFallback = number != 0
+		case "streakexit":
+			p.Sim.PassExitStreak = number != 0
+		case "ownwhist":
+			p.Sim.OwnWhist = number != 0
 		case "oldtie":
 			p.Search.LegacyTie = number != 0
+		case "early":
+			p.Search.EarlyExit = number != 0
 		case "enum":
 			p.Search.Enumerate = int(number)
 		case "pbelief":
@@ -127,6 +159,10 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Sim.PassAces = number
 		case "passsim":
 			p.Sim.PassSim = number
+		case "bidsigma":
+			p.Sim.BidSigma = number
+		case "defendsim":
+			p.Sim.DefendSim = number
 		case "passshift":
 			p.Sim.PassSimShift = number
 		case "bias6", "bias7", "bias8", "bias9", "bias10":
@@ -157,6 +193,13 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 		p.Whist = labWhistSim(sim)
 	}
 	return p, nil
+}
+
+// LabHandStrength is the bidding model's estimate of a ten-card hand: the tricks it takes
+// in its best trump, and that trump.
+func LabHandStrength(hand []Card) (float64, int) {
+	opt := SimOptions{}
+	return simHandStrength(&opt, hand)
 }
 
 // labBidPass passes in the auction, so that every deal is an all-pass deal and only

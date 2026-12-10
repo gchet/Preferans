@@ -19,6 +19,7 @@ type LabSearch struct {
 	// Enumerate, Belief and DiscardBeta are the search options of the same names.
 	Enumerate   int
 	LegacyTie   bool
+	EarlyExit   bool
 	Belief      float64
 	DiscardBeta float64
 }
@@ -91,7 +92,11 @@ type LabResult struct {
 	Kind      string // pass, misere, contract or none
 	Declarer  int
 	Level     int
-	Decisions int // card-play decisions searched
+	Suit      int
+	Taken     []int
+	Calls     []AuctionCall // the auction of the deal, as it was called
+	Hand      []Card        // the declarer's ten cards after the discard (empty for all-pass deals)
+	Decisions int           // card-play decisions searched
 	Err       error
 }
 
@@ -103,6 +108,9 @@ func labPoints(numerator, players int) float64 {
 
 // Points is the result of one seat in points.
 func (r LabResult) Points(seat int) float64 { return labPoints(r.Nums[seat], len(r.Nums)) }
+
+// LabPoints converts one ResultNumerators entry, or a difference of two of them, to points.
+func LabPoints(numerator, players int) float64 { return labPoints(numerator, players) }
 
 // labKind classifies a finished deal.
 func labKind(s *State) string {
@@ -121,7 +129,7 @@ func (p LabPolicy) search(situation BotSituation, seed int64) Command {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.Search.Msec)*time.Millisecond)
 	defer cancel()
 	command, _ := SearchBotCommand(ctx, situation, SearchOptions{Samples: p.Search.Samples, ExactCards: p.Search.ExactCards, Seed: seed,
-		LegacyTie: p.Search.LegacyTie, Enumerate: p.Search.Enumerate, Belief: p.Search.Belief, DiscardBeta: p.Search.DiscardBeta})
+		LegacyTie: p.Search.LegacyTie, EarlyExit: p.Search.EarlyExit, Enumerate: p.Search.Enumerate, Belief: p.Search.Belief, DiscardBeta: p.Search.DiscardBeta})
 	return command
 }
 
@@ -155,23 +163,69 @@ func PlayLabDeal(players int, seed int64, policies []LabPolicy) LabResult {
 	return playLab(s, seed, policies)
 }
 
+// LabTable makes a table of bots and deals the first deal of a session.
+func LabTable(players int, seed int64) (*State, error) {
+	s, err := New(players, 30)
+	if err != nil {
+		return nil, err
+	}
+	for i := range s.Players {
+		s.Players[i].Ready = true
+	}
+	if err := s.deal(labDeck(seed)); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// LabNextDeal deals the next deal of a session on the same table: the dealer passes on and
+// the pool, the mountain and the pass streak carry over, as at a real table.
+func LabNextDeal(s *State, seed int64) (*State, error) {
+	if s.Stage != "round" {
+		return nil, fmt.Errorf("deal %d: stage %s is not finished", seed, s.Stage)
+	}
+	s.Dealer = (s.Dealer + 1) % len(s.Players)
+	if err := s.deal(labDeck(seed)); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 // ResumeLabDeal plays a deal to the end from the given state, as PlayLabDeal does.
 // The state is changed; clone it first when it must be reused.
 func ResumeLabDeal(s *State, seed int64, policies []LabPolicy) LabResult {
 	return playLab(s, seed, policies)
 }
 
+// ResumeLabDealState is ResumeLabDeal for a session: it also returns the finished state,
+// which is a new clone, so that the next deal can be dealt from it.
+func ResumeLabDealState(s *State, seed int64, policies []LabPolicy) (*State, LabResult) {
+	return playLabState(s, seed, policies)
+}
+
 func playLab(s *State, seed int64, policies []LabPolicy) LabResult {
+	_, r := playLabState(s, seed, policies)
+	return r
+}
+
+// playLabState plays a deal to the end and returns the state it finished in, so a session can
+// deal the next one from the same table: pool, mountain and the pass streak carry over.
+func playLabState(s *State, seed int64, policies []LabPolicy) (*State, LabResult) {
 	var decisions int64
+	var declarerHand []Card
 	for step := 0; step < 600; step++ {
+		if s.Stage == "play" && len(declarerHand) == 0 && s.Declarer >= 0 && s.Declarer < len(s.Hands) && len(s.Hands[s.Declarer]) == 10 {
+			declarerHand = append([]Card(nil), s.Hands[s.Declarer]...)
+		}
 		switch s.Stage {
 		case "auction", "contract", "discard", "defend", "option", "return", "mode", "play", "trick", "dealer-choice", "dealer-whist", "catch":
 		default:
-			r := LabResult{Nums: s.ResultNumerators(), Kind: labKind(s), Declarer: s.Declarer, Decisions: int(decisions)}
+			r := LabResult{Nums: s.ResultNumerators(), Kind: labKind(s), Declarer: s.Declarer, Decisions: int(decisions), Taken: s.Taken,
+				Calls: append([]AuctionCall(nil), s.Auction...), Hand: declarerHand}
 			if s.Contract != nil {
-				r.Level = s.Contract.Level
+				r.Level, r.Suit = s.Contract.Level, s.Contract.Suit
 			}
-			return r
+			return s, r
 		}
 		var command Command
 		if s.Stage == "trick" {
@@ -213,11 +267,11 @@ func playLab(s *State, seed int64, policies []LabPolicy) LabResult {
 		command.Revision = s.Revision
 		next, err := Apply(s, command, nil)
 		if err != nil {
-			return LabResult{Err: fmt.Errorf("deal %d, stage %s, action %s: %w", seed, s.Stage, command.Action, err)}
+			return s, LabResult{Err: fmt.Errorf("deal %d, stage %s, action %s: %w", seed, s.Stage, command.Action, err)}
 		}
 		s = next
 	}
-	return LabResult{Err: fmt.Errorf("deal %d did not finish", seed)}
+	return s, LabResult{Err: fmt.Errorf("deal %d did not finish", seed)}
 }
 
 // ScoreForLab scores a finished deal built by hand (reference tables in botlab).
@@ -285,7 +339,7 @@ func LabBidOptions(players int, deck []Card, seed int64, top, samples int) ([]Co
 	if samples > 0 {
 		opt.Samples = samples
 	}
-	ranked, ok := simBidRanking(context.Background(), &opt, s.View(LabFirstBidder(s)), seed)
+	ranked, ok := simBidRanking(context.Background(), &opt, s.View(LabFirstBidder(s)), s.Auction, seed)
 	if !ok {
 		return nil, fmt.Errorf("no ranking for the first bidder")
 	}
@@ -319,7 +373,7 @@ func LabBidEstimates(players int, deck []Card, seed int64, top int, opt LabSim) 
 	v := s.View(LabFirstBidder(s))
 	plain := opt
 	plain.LevelBias = [5]float64{}
-	ranked, ok := simBidRanking(context.Background(), &plain, v, seed)
+	ranked, ok := simBidRanking(context.Background(), &plain, v, s.Auction, seed)
 	if !ok {
 		return nil, 0, fmt.Errorf("no ranking for the first bidder")
 	}
@@ -330,7 +384,7 @@ func LabBidEstimates(players int, deck []Card, seed int64, top int, opt LabSim) 
 		}
 		out = append(out, LabEstimate{r.Contract, r.Value})
 	}
-	return out, simPassBaseline(context.Background(), &opt, v, seed), nil
+	return out, simPassBaseline(context.Background(), &opt, v, s.Auction, seed), nil
 }
 
 // LabHandTricks is the base bot's estimate of the tricks of the hand in its best suit (a
