@@ -31,6 +31,13 @@ type SearchOptions struct {
 	// Both need the auction history, which the situation carries.
 	DefendSim float64
 	BidSigma  float64
+	// Escape values a six or a seven no worse than the "without three" exit and lets the
+	// declarer take that exit after the talon (see SimOptions.Escape).
+	Escape bool
+	// ClaimAll lets the declarer propose a claim of all remaining tricks when its own cards
+	// make them unavoidable (see botClaimsAll), instead of playing the deal out. A refused
+	// claim is not repeated in the same deal (State.ClaimRejected).
+	ClaimAll bool
 	// UseEval takes the strength estimate of the bidding model from the trained hand evaluator
 	// (see eval10.go) instead of handTricks. EvalCalibrate puts its numbers on the handTricks
 	// scale, which is what every threshold around the estimate was tuned on: the bare network is
@@ -57,6 +64,40 @@ type SearchStats struct {
 	Elapsed time.Duration
 }
 
+// claimUnavoidable tells whether a claim of all remaining tricks can be settled at once
+// because the revealed declarer hand takes every trick that is left (handTakesRest). The
+// bool is false when the claim is shorter than the rest or cannot be judged this way.
+func claimUnavoidable(situation BotSituation) (bool, bool) {
+	v := situation.View
+	if v.Claim == nil || v.Contract == nil || v.Contract.Misere || v.AllPass || len(v.Trick) != 0 {
+		return false, false
+	}
+	if *v.Claim != 10-v.TrickNo || v.Declarer < 0 || v.Declarer >= len(v.Players) {
+		return false, false
+	}
+	sampler, ok := newSearchSampler(situation)
+	if !ok {
+		return false, false
+	}
+	hand := v.Players[v.Declarer].Cards
+	if len(hand) != 10-v.TrickNo {
+		return false, false
+	}
+	// Visible hands are not in the sampler's unknown set, but they can still beat the
+	// declarer; include them or a claim would be accepted against a higher card.
+	return handTakesRest(hand, *v.Contract, v.TrickNo, v.Trick, cardsOutside(v, sampler.unknown)), true
+}
+
+// hasAction tells whether the view lets the seat take this action now.
+func hasAction(v View, action string) bool {
+	for _, a := range v.Actions {
+		if a == action {
+			return true
+		}
+	}
+	return false
+}
+
 // SearchBotCommand consumes a detached, player-visible snapshot only.
 // Every candidate is evaluated on the same sampled deals. No hidden authoritative
 // hands are accepted, and an inconsistent deal is rejected rather than relaxed.
@@ -65,6 +106,12 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	stats := SearchStats{}
 	v := situation.View
 	if v.Claim != nil {
+		if claim, ok := claimUnavoidable(situation); ok {
+			stats.Elapsed = time.Since(start)
+			if claim {
+				return Command{ID: ID(), Seat: v.Seat, Revision: v.Revision, Action: "accept-claim"}, stats
+			}
+		}
 		command, result := ClaimBotCommand(ctx, v)
 		result.Elapsed = time.Since(start)
 		return command, result
@@ -84,7 +131,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 			return simulated, stats
 		}
 	}
-	if v.Stage != "play" || v.Claim != nil || len(v.Legal) < 2 {
+	if v.Stage != "play" || v.Claim != nil {
 		return command, stats
 	}
 	if options.Samples <= 0 {
@@ -94,6 +141,13 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	rng := rand.New(rand.NewSource(options.Seed))
 	sampler, ok := newSearchSampler(situation)
 	if !ok {
+		return command, stats
+	}
+	if options.ClaimAll && !v.ClaimRejected && hasAction(v, "claim") && botClaimsAll(v, sampler.unknown) {
+		stats.Elapsed = time.Since(start)
+		return Command{ID: ID(), Seat: v.Seat, Revision: v.Revision, Action: "claim", Tricks: 10 - v.TrickNo}, stats
+	}
+	if len(v.Legal) < 2 {
 		return command, stats
 	}
 	totals := make([]float64, len(v.Legal))

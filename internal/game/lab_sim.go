@@ -36,6 +36,8 @@ func labWhistSim(opt *LabSim) LabHook {
 //	samples, exact, ms   card-play search settings
 //	oldtie=1             choose between equally valued moves the old way (low, top of a sequence)
 //	early=1              stop the card search while one move leads by a clear margin
+//	escape=1             value a six or a seven no worse than the "without three" exit
+//	claim=1              the declarer claims all remaining tricks when its cards make them sure
 //	enum=N               list and search every deal when there are at most N (late game)
 //	pbelief=S            weigh deals by how well the declarer's whole hand fits the contract (width S in tricks)
 //	pdiscard=B           weigh deals by how likely the declarer kept the stronger hand when discarding (sharpness B)
@@ -143,6 +145,10 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Search.LegacyTie = number != 0
 		case "early":
 			p.Search.EarlyExit = number != 0
+		case "escape":
+			p.Sim.Escape = number != 0
+		case "claim":
+			p.Search.ClaimAll = number != 0
 		case "enum":
 			p.Search.Enumerate = int(number)
 		case "pbelief":

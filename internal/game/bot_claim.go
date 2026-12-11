@@ -5,6 +5,77 @@ import (
 	"math/bits"
 )
 
+// botClaimsAll reports whether the rest of the deal is a formality for the declarer: every
+// card the other seats may still hold is lower than the declarer's card of the same suit, and
+// no trump is left outside its hand, so no lead and no ruff can take a trick from it. Only
+// visible information is used (unknown discards count as held), so the claim cannot be wrong;
+// the search is not needed to see such an ending.
+func botClaimsAll(v View, unknown []Card) bool {
+	if v.Contract == nil || v.Contract.Misere || v.AllPass {
+		return false
+	}
+	return handTakesRest(v.Hand, *v.Contract, v.TrickNo, v.Trick, cardsOutside(v, unknown))
+}
+
+// cardsOutside lists every card the declarer does not hold: the hands other seats show it
+// (open defence and a revealed declarer make them visible) and the cards the sampler still
+// has to deal to them. Checking only the unknown cards would pass an ending where a visible
+// defender holds the very card that beats the declarer.
+func cardsOutside(v View, unknown []Card) []Card {
+	out := make([]Card, 0, len(unknown)+10*len(v.Players))
+	for seat, player := range v.Players {
+		if seat == v.Declarer || seat == v.Seat {
+			continue
+		}
+		out = append(out, player.Cards...)
+	}
+	if v.Declarer != v.Seat {
+		out = append(out, v.Hand...)
+	}
+	return append(out, unknown...)
+}
+
+// handTakesRest is botClaimsAll for a concrete hand: at the start of a trick before trickNo,
+// every suit the other seats may still hold is headed by hand and no trump lies outside it.
+// A defender can apply it to the declarer's hand, which a claim reveals.
+func handTakesRest(hand []Card, contract Contract, trickNo int, trick []Play, unknown []Card) bool {
+	if contract.Misere || len(trick) != 0 || trickNo < 0 || trickNo >= 10 || len(hand) != 10-trickNo {
+		return false
+	}
+	trump := contract.Suit
+	var outside [4]int
+	for suit := range outside {
+		outside[suit] = -1
+	}
+	for _, card := range unknown {
+		suit := card.Suit()
+		if suit < 0 || suit > 3 {
+			return false
+		}
+		if trump < 4 && suit == trump {
+			return false
+		}
+		if card.Rank() > outside[suit] {
+			outside[suit] = card.Rank()
+		}
+	}
+	for suit := 0; suit < 4; suit++ {
+		if outside[suit] < 0 {
+			continue
+		}
+		mine := -1
+		for _, card := range hand {
+			if card.Suit() == suit && card.Rank() > mine {
+				mine = card.Rank()
+			}
+		}
+		if mine <= outside[suit] {
+			return false
+		}
+	}
+	return true
+}
+
 // ClaimBotCommand proves a proposed distribution using only visible hands.
 // A timeout or incomplete information keeps the conservative refusal.
 func ClaimBotCommand(ctx context.Context, v View) (Command, SearchStats) {

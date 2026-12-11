@@ -42,6 +42,8 @@ func main() {
 		err = runEval(os.Args[2:])
 	case "session":
 		err = runSession(os.Args[2:])
+	case "arena":
+		err = runArena(os.Args[2:])
 	case "bidaudit":
 		err = runBidAudit(os.Args[2:])
 	case "discardaudit":
@@ -77,6 +79,7 @@ func usage() {
 commands:
   eval     play paired deals, X at seat 0 against two Y bots and the other way round
   session  play deals one after another on one table, carrying pool, mountain and pass streak
+  arena    play several policies at different seats of one pool, rotating the seats
   bidaudit compare the bot's first bid with the real value of the alternatives, by playing whole deals
   discardaudit  compare the bot's discard with its best alternatives by real results (play the deal out for each)
   bidfit   calibrate the bid offline from bidaudit runs (needs the records bidaudit now keeps)

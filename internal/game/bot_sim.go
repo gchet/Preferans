@@ -47,6 +47,10 @@ type SimOptions struct {
 	// LevelBias is added to the simulated value of a contract of level 6 to 10 (index
 	// level-6): the calibration found by comparing the simulation with real results.
 	LevelBias [5]float64
+	// Escape, when set, lets a contract of level 6 or 7 be valued no worse than the "without
+	// three" exit the rules offer: the declarer may give the hand up after the talon instead of
+	// playing it. Without it a hopeless hand is priced as if it had to be played to the end.
+	Escape bool
 	// DefendSim, when positive, values passing by simulating the defence of the contract
 	// somebody has bid already (simDefendValue) instead of PassValue. It needs the auction
 	// history and only covers three-player deals; zero keeps the old estimate.
@@ -120,6 +124,17 @@ func simTricks(opt *SimOptions, bidSide bool, hand []Card, trump int) float64 {
 // player count as their common denominator and count pool points in tens.
 func simPoints(numerator, players int) float64 {
 	return float64(numerator) / float64(10*players)
+}
+
+// simEscapePoints is what the "without three" exit costs: three tricks to the mountain and no
+// whists, which the rules allow at levels six and seven only. It is the floor of such a
+// contract, because the declarer may give the hand up after the talon instead of playing it.
+func simEscapePoints(level, players int) float64 {
+	if (level != 6 && level != 7) || players < 2 {
+		return 0
+	}
+	mountain := 3 * 4 * (level - 5)
+	return -float64(mountain*(players-1)) / float64(players)
 }
 
 type simScoreKey struct {
@@ -343,6 +358,10 @@ func simBotCommand(ctx context.Context, situation BotSituation, options SearchOp
 	// with the level calibration below beat the table by +0.192 +- 0.074 points a deal over
 	// 1000 deals, botlab eval passsim-bias).
 	opt.PassSim = 1
+	// A hand that cannot make a six or a seven can be given up for three tricks instead of
+	// played: the escape is the floor of those contracts and, on dearer raspasy, the reason to
+	// take one at all.
+	opt.Escape = options.Escape
 	// The simulation values a contract as if both defenders whisted. Against bots that pass on
 	// whists it undervalues contracts of level 8 and above by about six points (audits
 	// bid-strong1 and bid-strong2 of 300 strong hands each: +6.65 and +5.96 at level 8; +3.03 at
@@ -479,6 +498,11 @@ func simBidRanking(ctx context.Context, opt *SimOptions, v View, auction []Aucti
 		if contract.Level >= 6 && contract.Level <= 10 {
 			val += opt.LevelBias[contract.Level-6]
 		}
+		if opt.Escape {
+			if escape := simEscapePoints(contract.Level, len(v.Players)); escape < 0 && val < escape {
+				val = escape
+			}
+		}
 		ranked = append(ranked, simRanked{Contract: contract, Value: val})
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Value > ranked[j].Value })
@@ -490,7 +514,8 @@ func simBid(ctx context.Context, opt *SimOptions, v View, auction []AuctionCall,
 	if !ok || len(ranked) == 0 {
 		return Command{}, false
 	}
-	if pass := simPassBaseline(ctx, opt, v, auction, seed); ranked[0].Value > pass+opt.Margin {
+	pass := simPassBaseline(ctx, opt, v, auction, seed)
+	if ranked[0].Value > pass+opt.Margin {
 		chosen := stepBid(v.Contracts, ranked[0].Contract)
 		return Command{Action: "bid", Contract: &chosen}, true
 	} else if opt.PassFallback {
@@ -529,6 +554,11 @@ func simDiscard(ctx context.Context, opt *SimOptions, v View, seed int64) (Comma
 		return Command{}, false
 	}
 	best := ranking[0]
+	if opt.Escape {
+		if escape := simEscapePoints(best.Contract.Level, len(v.Players)); escape < 0 && best.Value < escape {
+			return Command{Action: "without-three"}, true
+		}
+	}
 	contract := best.Contract
 	return Command{Action: "declare", Contract: &contract, Cards: []Card{v.Hand[best.I], v.Hand[best.J]}}, true
 }

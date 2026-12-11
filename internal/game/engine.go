@@ -427,6 +427,7 @@ func (s *State) apply(c Command, deck []Card) error {
 			case "reject-claim":
 				s.Claim = nil
 				s.ClaimAccepted = nil
+				s.ClaimRejected = true
 				return nil
 			case "accept-claim":
 				s.ClaimAccepted = append(s.ClaimAccepted, c.Seat)
@@ -460,6 +461,7 @@ func (s *State) apply(c Command, deck []Card) error {
 			s.Claim = &n
 			s.DeclarerShown = true
 			s.ClaimAccepted = nil
+			s.ClaimRejected = false
 			return nil
 		}
 		if c.Action != "play" || len(c.Cards) != 1 {
@@ -512,6 +514,7 @@ func (s *State) deal(deck []Card) error {
 	s.DeclarerShown = false
 	s.Claim = nil
 	s.ClaimAccepted = nil
+	s.ClaimRejected = false
 	if deck == nil {
 		deck = make([]Card, 32)
 		for i := range deck {

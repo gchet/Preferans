@@ -121,6 +121,10 @@ type State struct {
 	DebugBots     string        `json:"debugBots,omitempty"`
 	ClaimAccepted []int         `json:"claimAccepted,omitempty"`
 	Claim         *int          `json:"claim,omitempty"`
+	// ClaimRejected tells that the declarer proposed a claim in this deal and the defence
+	// refused it; the local bot makes its claim at most once per deal, so a refusal does
+	// not turn the rest of the deal into a claim/reject loop.
+	ClaimRejected bool `json:"claimRejected,omitempty"`
 	DeclarerShown bool          `json:"declarerShown,omitempty"`
 	Deadline      int64         `json:"deadline,omitempty"`
 	Rules         *Rules        `json:"rules,omitempty"`

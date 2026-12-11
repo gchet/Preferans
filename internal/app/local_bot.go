@@ -35,7 +35,16 @@ func (a *App) startLocalSearchLocked(s *game.State, seat int) {
 			// on 1200 paired deals: the chosen cards are identical to the full search on deals
 			// with a contract, and the search only ever ends sooner. Raspasy are excluded.
 			EarlyExit: true,
-			SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist,
+			// A six or a seven is worth no less than the "without three" exit, and after the
+			// talon the bot takes that exit when the best play is worse. On dear raspasy this
+			// is also the way out: bidding seven costs less than playing the raspas on.
+			// Measured on 600 paired deals: -0.006 ± 0.019 points per deal, +0.003 ± 0.002 on
+			// deals with a contract.
+			Escape: true,
+			// When its own cards make every remaining trick unavoidable, the declarer proposes
+			// a claim instead of playing the deal out: the search would only confirm what the
+			// cards already say. Once per deal, a refusal is not repeated (ClaimRejected).
+			ClaimAll: true, SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist,
 			Enumerate: config.Interface.LocalBotEnumerateLimit, Belief: config.Interface.LocalBotBelief, DiscardBeta: config.Interface.LocalBotDiscardBeta,
 			DefendSim: config.Interface.LocalBotDefendSim, BidSigma: config.Interface.LocalBotBidSigma,
 			UseEval: config.Interface.LocalBotEval10, EvalCalibrate: config.Interface.LocalBotEval10})

@@ -22,6 +22,7 @@ type View struct {
 	StartedAt        int64        `json:"startedAt,omitempty"`
 	DebugBots        string       `json:"debugBots,omitempty"`
 	Claim            *int         `json:"claim,omitempty"`
+	ClaimRejected    bool         `json:"claimRejected,omitempty"`
 	Deadline         int64        `json:"deadline,omitempty"`
 	Rules            Rules        `json:"rules"`
 	ID               string       `json:"id"`
@@ -81,6 +82,7 @@ func (s *State) View(seat int) View {
 	v.Passed = s.Passed
 	v.DebugBots = s.DebugBots
 	v.Claim = s.Claim
+	v.ClaimRejected = s.ClaimRejected
 	v.HalfSeat = s.HalfSeat
 	v.DealerWhist = s.DealerWhist
 	if seat == s.Dealer {

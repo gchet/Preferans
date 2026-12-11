@@ -20,6 +20,7 @@ type LabSearch struct {
 	Enumerate   int
 	LegacyTie   bool
 	EarlyExit   bool
+	ClaimAll    bool
 	Belief      float64
 	DiscardBeta float64
 }
@@ -97,6 +98,10 @@ type LabResult struct {
 	Calls     []AuctionCall // the auction of the deal, as it was called
 	Hand      []Card        // the declarer's ten cards after the discard (empty for all-pass deals)
 	Decisions int           // card-play decisions searched
+	Escapes   int           // "without three" exits taken in the deal
+	Claims    int           // claims proposed in the deal
+	ClaimTricks int         // tricks left when the claim was proposed (0 if none)
+	Whisters  int           // defenders who whisted the contract
 	Err       error
 }
 
@@ -129,7 +134,7 @@ func (p LabPolicy) search(situation BotSituation, seed int64) Command {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.Search.Msec)*time.Millisecond)
 	defer cancel()
 	command, _ := SearchBotCommand(ctx, situation, SearchOptions{Samples: p.Search.Samples, ExactCards: p.Search.ExactCards, Seed: seed,
-		LegacyTie: p.Search.LegacyTie, EarlyExit: p.Search.EarlyExit, Enumerate: p.Search.Enumerate, Belief: p.Search.Belief, DiscardBeta: p.Search.DiscardBeta})
+		LegacyTie: p.Search.LegacyTie, EarlyExit: p.Search.EarlyExit, ClaimAll: p.Search.ClaimAll, Enumerate: p.Search.Enumerate, Belief: p.Search.Belief, DiscardBeta: p.Search.DiscardBeta})
 	return command
 }
 
@@ -212,6 +217,7 @@ func playLab(s *State, seed int64, policies []LabPolicy) LabResult {
 // deal the next one from the same table: pool, mountain and the pass streak carry over.
 func playLabState(s *State, seed int64, policies []LabPolicy) (*State, LabResult) {
 	var decisions int64
+	escapes, claims, claimTricks := 0, 0, 0
 	var declarerHand []Card
 	for step := 0; step < 600; step++ {
 		if s.Stage == "play" && len(declarerHand) == 0 && s.Declarer >= 0 && s.Declarer < len(s.Hands) && len(s.Hands[s.Declarer]) == 10 {
@@ -221,7 +227,8 @@ func playLabState(s *State, seed int64, policies []LabPolicy) (*State, LabResult
 		case "auction", "contract", "discard", "defend", "option", "return", "mode", "play", "trick", "dealer-choice", "dealer-whist", "catch":
 		default:
 			r := LabResult{Nums: s.ResultNumerators(), Kind: labKind(s), Declarer: s.Declarer, Decisions: int(decisions), Taken: s.Taken,
-				Calls: append([]AuctionCall(nil), s.Auction...), Hand: declarerHand}
+				Calls: append([]AuctionCall(nil), s.Auction...), Hand: declarerHand,
+				Escapes: escapes, Claims: claims, ClaimTricks: claimTricks, Whisters: whisterCount(s)}
 			if s.Contract != nil {
 				r.Level, r.Suit = s.Contract.Level, s.Contract.Suit
 			}
@@ -251,7 +258,9 @@ func playLabState(s *State, seed int64, policies []LabPolicy) (*State, LabResult
 				command, chosen = hook(c)
 			}
 			if !chosen {
-				if s.Stage == "play" && len(v.Legal) > 1 {
+				// A pending claim is a real decision: let the seat judge it with the same
+				// code the app uses instead of the rules bot, which always refuses.
+				if s.Stage == "play" && (len(v.Legal) > 1 || v.Claim != nil) {
 					decisions++
 					command = policy.search(c.Situation(), seed*1000+decisions)
 				} else {
@@ -262,6 +271,13 @@ func playLabState(s *State, seed int64, policies []LabPolicy) (*State, LabResult
 				policy.Observe(c, command)
 			}
 			command.Seat = seat
+		}
+		switch command.Action {
+		case "without-three":
+			escapes++
+		case "claim":
+			claims++
+			claimTricks = 10 - s.TrickNo
 		}
 		command.ID = ID()
 		command.Revision = s.Revision
@@ -276,6 +292,17 @@ func playLabState(s *State, seed int64, policies []LabPolicy) (*State, LabResult
 
 // ScoreForLab scores a finished deal built by hand (reference tables in botlab).
 func ScoreForLab(s *State) { s.score() }
+
+// whisterCount is the number of defenders who whisted the contract of the deal.
+func whisterCount(s *State) int {
+	count := 0
+	for _, defence := range s.Defence {
+		if defence == 2 {
+			count++
+		}
+	}
+	return count
+}
 
 // LabAuctionStart deals a deck and returns the state at the start of the auction. The
 // first bidder holds deck[0:10]; with the default dealer that is seat 1.

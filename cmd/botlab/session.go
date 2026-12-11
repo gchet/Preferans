@@ -35,26 +35,32 @@ type sessionBid struct {
 }
 
 type sessionDeal struct {
-	Session    int                `json:"session"`
-	Deal       int                `json:"deal"`
-	Seed       int64              `json:"seed"`
-	Dealer     int                `json:"dealer"`
-	Kind       string             `json:"kind"`
-	Declarer   int                `json:"declarer"`
-	Level      int                `json:"level"`
-	Suit       int                `json:"suit"`
-	PassPrice  int                `json:"passPrice"`
-	PassStreak int                `json:"passStreak"` // at the start of the deal
-	Pool       []int              `json:"pool"`
-	Mountain   []int              `json:"mountain"`
-	Points     []float64          `json:"points"` // the deal itself
-	Total      []float64          `json:"total,omitempty"` // running balance after it
-	Calls      []game.AuctionCall `json:"calls"`
-	Taken      []int              `json:"taken"`
-	Hand       []game.Card        `json:"hand,omitempty"`
-	TrumpLen   int                `json:"trumpLen,omitempty"`
-	Longest    int                `json:"longest,omitempty"`
-	Err        string             `json:"error,omitempty"`
+	Session     int                `json:"session"`
+	Deal        int                `json:"deal"`
+	Block       int                `json:"block"`
+	Rotation    int                `json:"rotation"`
+	Seed        int64              `json:"seed"`
+	Dealer      int                `json:"dealer"`
+	Kind        string             `json:"kind"`
+	Declarer    int                `json:"declarer"`
+	Level       int                `json:"level"`
+	Suit        int                `json:"suit"`
+	PassPrice   int                `json:"passPrice"`
+	PassStreak  int                `json:"passStreak"` // at the start of the deal
+	Pool        []int              `json:"pool"`
+	Mountain    []int              `json:"mountain"`
+	Points      []float64          `json:"points"`          // the deal itself
+	Total       []float64          `json:"total,omitempty"` // running balance after it
+	Calls       []game.AuctionCall `json:"calls"`
+	Taken       []int              `json:"taken"`
+	Hand        []game.Card        `json:"hand,omitempty"`
+	TrumpLen    int                `json:"trumpLen,omitempty"`
+	Longest     int                `json:"longest,omitempty"`
+	Whisters    int                `json:"whisters,omitempty"`    // defenders who whisted
+	Escapes     int                `json:"escapes,omitempty"`     // "without three" exits taken
+	Claims      int                `json:"claims,omitempty"`      // claims proposed
+	ClaimTricks int                `json:"claimTricks,omitempty"` // tricks left at the claim
+	Err         string             `json:"error,omitempty"`
 }
 
 type sessionRecorder struct {
@@ -127,7 +133,11 @@ func runSession(args []string) error {
 	workers := fs.Int("workers", 4, "parallel sessions actually run at once")
 	spec := fs.String("policy", "bid=sim,trump=sim,passsim=1,bias8=6,bias9=3", "policy of every seat")
 	seat0Spec := fs.String("seat0", "", "policy of seat 0 only; empty uses -policy for every seat")
+	seat1Spec := fs.String("seat1", "", "policy of seat 1 only; empty uses -policy for every seat")
+	seat2Spec := fs.String("seat2", "", "policy of seat 2 only; empty uses -policy for every seat")
+	seat3Spec := fs.String("seat3", "", "policy of seat 3 only; empty uses -policy for every seat")
 	ms := fs.Int("ms", 0, "card-play search limit in ms; 0 keeps the application's value")
+	target := fs.Int("target", 30, "pool target per player; a session stops when the pool is full")
 	name := fs.String("name", "", "run name (default: session-<time>)")
 	dir := fs.String("dir", ".lab", "lab directory")
 	if err := fs.Parse(args); err != nil {
@@ -146,15 +156,22 @@ func runSession(args []string) error {
 	if *ms > 0 {
 		base.Search.Msec = *ms
 	}
-	seat0 := base
-	if *seat0Spec != "" {
-		seat0, err = game.ParseLabPolicy(*seat0Spec)
+	seatPolicies := make([]game.LabPolicy, *players)
+	for i := range seatPolicies {
+		seatPolicies[i] = base
+	}
+	for seat, seatSpec := range []string{*seat0Spec, *seat1Spec, *seat2Spec, *seat3Spec} {
+		if seat >= *players || seatSpec == "" {
+			continue
+		}
+		policy, err := game.ParseLabPolicy(seatSpec)
 		if err != nil {
-			return err
+			return fmt.Errorf("seat %d: %w", seat, err)
 		}
 		if *ms > 0 {
-			seat0.Search.Msec = *ms
+			policy.Search.Msec = *ms
 		}
+		seatPolicies[seat] = policy
 	}
 	started := time.Now()
 	runName := *name
@@ -201,7 +218,7 @@ func runSession(args []string) error {
 			defer wg.Done()
 			for j := range jobs {
 				rec := recorders[j.index]
-				rows, err := playSession(*players, *deals, int64(*first+j.index*(*deals)), base, seat0, rec, j.index)
+				rows, err := playSession(*players, *deals, *target, int64(*first+j.index*(*deals)), seatPolicies, rec, j.index)
 				if err != nil {
 					logf("session %d failed: %v", j.index, err)
 				}
@@ -234,13 +251,14 @@ func runSession(args []string) error {
 }
 
 // playSession plays a consecutive sequence of deals on one table.
-func playSession(players, deals int, first int64, base, seat0 game.LabPolicy, rec *sessionRecorder, index int) ([]sessionDeal, error) {
+func playSession(players, deals, target int, first int64, seatPolicies []game.LabPolicy, rec *sessionRecorder, index int) ([]sessionDeal, error) {
 	var out []sessionDeal
 	seed := first + 1
 	s, err := game.LabTable(players, seed)
 	if err != nil {
 		return nil, err
 	}
+	s.Target = target
 	for d := 0; d < deals; d++ {
 		rec.deal = d
 		row := sessionDeal{Session: index, Deal: d, Seed: seed, Dealer: s.Dealer,
@@ -251,13 +269,14 @@ func playSession(players, deals int, first int64, base, seat0 game.LabPolicy, re
 		before := s.ResultNumerators()
 		policies := make([]game.LabPolicy, players)
 		for i := range policies {
-			policies[i] = rec.policy(base)
+			policies[i] = rec.policy(seatPolicies[i])
 		}
-		policies[0] = rec.policy(seat0)
 		var res game.LabResult
 		s, res = game.ResumeLabDealState(s, seed, policies)
 		row.Kind, row.Declarer, row.Level, row.Suit = res.Kind, res.Declarer, res.Level, res.Suit
 		row.Taken, row.Calls, row.Hand = res.Taken, res.Calls, res.Hand
+		row.Whisters, row.Escapes, row.Claims = res.Whisters, res.Escapes, res.Claims
+		row.ClaimTricks = res.ClaimTricks
 		for seat := 0; seat < players; seat++ {
 			row.Points = append(row.Points, game.LabPoints(res.Nums[seat]-before[seat], players))
 			row.Total = append(row.Total, res.Points(seat))
@@ -273,7 +292,7 @@ func playSession(players, deals int, first int64, base, seat0 game.LabPolicy, re
 			}
 		}
 		out = append(out, row)
-		if d == deals-1 {
+		if s.FinishDue() || d == deals-1 {
 			break
 		}
 		seed++
@@ -319,7 +338,10 @@ func sessionReport(deals []sessionDeal, bids []sessionBid, dealerChoice map[stri
 	flush("deals")
 
 	// Auction: every call, by how many calls came before it.
-	type callStat struct{ bids, passes, fallbacks, strongPasses int; strengthSum float64 }
+	type callStat struct {
+		bids, passes, fallbacks, strongPasses int
+		strengthSum                           float64
+	}
 	calls := map[int]*callStat{}
 	opening := &callStat{}
 	for _, e := range bids {
@@ -440,6 +462,80 @@ func sessionReport(deals []sessionDeal, bids []sessionBid, dealerChoice map[stri
 	}
 	flush("raspasy")
 
+	// Contracts: level mix, success, whistling and the special exits.
+	levels := map[int]int{}
+	var contractsMade, contractsFailed, misereMade, misereFailed int
+	var whistDeals [3]int
+	var escapeDeals, escapeCalls, claimCalls int
+	escapeLevels := map[int]int{}
+	var escapePoints float64
+	for _, d := range deals {
+		if d.Kind != "pass" {
+			whistDeals[min(d.Whisters, 2)]++
+		}
+		claimCalls += d.Claims
+		if d.Escapes > 0 {
+			escapeDeals++
+			escapeCalls += d.Escapes
+			escapeLevels[d.Level]++
+			if d.Declarer >= 0 && d.Declarer < len(d.Points) {
+				escapePoints += d.Points[d.Declarer]
+			}
+		}
+		switch d.Kind {
+		case "contract":
+			levels[d.Level]++
+			if d.Level > 0 && d.Declarer >= 0 && d.Declarer < len(d.Taken) {
+				if d.Taken[d.Declarer] >= d.Level {
+					contractsMade++
+				} else {
+					contractsFailed++
+				}
+			}
+		case "misere":
+			if d.Declarer >= 0 && d.Declarer < len(d.Taken) && d.Taken[d.Declarer] == 0 {
+				misereMade++
+			} else {
+				misereFailed++
+			}
+		}
+	}
+	fmt.Fprintf(tw, "contract level\tcount\tshare\n")
+	levelKeys := sortedKeys(levels)
+	levelTotal := 0
+	for _, level := range levelKeys {
+		levelTotal += levels[level]
+	}
+	for _, level := range levelKeys {
+		fmt.Fprintf(tw, "%d\t%d\t%.3f\n", level, levels[level], float64(levels[level])/float64(max(1, levelTotal)))
+	}
+	if n := contractsMade + contractsFailed; n > 0 {
+		fmt.Fprintf(tw, "contracts made\t%d (%.3f)\tfailed\t%d (%.3f)\n",
+			contractsMade, float64(contractsMade)/float64(n), contractsFailed, float64(contractsFailed)/float64(n))
+	}
+	if n := misereMade + misereFailed; n > 0 {
+		fmt.Fprintf(tw, "misere made\t%d\tfailed\t%d\n", misereMade, misereFailed)
+	}
+	fmt.Fprintf(tw, "whist\tnone\t%d\tone\t%d\ttwo\t%d\n", whistDeals[0], whistDeals[1], whistDeals[2])
+	if escapeDeals > 0 {
+		fmt.Fprintf(tw, "escape (without three)\tdeals\t%d\tcalls\t%d\tmean declarer points\t%.2f\n",
+			escapeDeals, escapeCalls, escapePoints/float64(escapeDeals))
+		for _, level := range sortedKeys(escapeLevels) {
+			fmt.Fprintf(tw, "  level %d\t%d\n", level, escapeLevels[level])
+		}
+	}
+	fmt.Fprintf(tw, "claims proposed\t%d\n", claimCalls)
+	claimLeft := map[int]int{}
+	for _, d := range deals {
+		if d.Claims > 0 && d.ClaimTricks > 0 {
+			claimLeft[d.ClaimTricks]++
+		}
+	}
+	for _, left := range sortedKeys(claimLeft) {
+		fmt.Fprintf(tw, "  claimed tricks %d\t%d\n", left, claimLeft[left])
+	}
+	flush("contracts and events")
+
 	// Trump length against the longest suit of the declarer's hand.
 	var trumped, short, shortWithLong int
 	var gapSum float64
@@ -484,7 +580,37 @@ func sessionReport(deals []sessionDeal, bids []sessionBid, dealerChoice map[stri
 		}
 	}
 	flush("dealer")
+
+	// Pools: how long each one ran and how much the table accumulated.
+	final := map[int]sessionDeal{}
+	for _, d := range deals {
+		final[d.Session] = d
+	}
+	if len(final) > 0 {
+		var poolSum, mountainSum, dealsSum int
+		for _, d := range final {
+			for _, p := range d.Pool {
+				poolSum += p
+			}
+			for _, m := range d.Mountain {
+				mountainSum += m
+			}
+			dealsSum += d.Deal + 1
+		}
+		fmt.Fprintf(tw, "pools\t%d\tmean deals\t%.1f\tmean pool total\t%.1f\tmean mountain total\t%.1f\n",
+			len(final), float64(dealsSum)/float64(len(final)), float64(poolSum)/float64(len(final)), float64(mountainSum)/float64(len(final)))
+	}
+	flush("pools")
 	return lines
+}
+
+func sortedKeys(m map[int]int) []int {
+	keys := make([]int, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+	return keys
 }
 
 func boolInt(b bool) int {
