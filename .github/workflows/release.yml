@@ -33,7 +33,7 @@ jobs:
         run: test "${TAG#v}" = "$(tr -d '[:space:]' < VERSION)" || { echo "Тег $TAG не совпадает с файлом VERSION"; exit 1; }
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.x'
+          go-version: '1.27.5'
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
@@ -89,7 +89,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.x'
+          go-version: '1.27.5'
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
