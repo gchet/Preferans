@@ -50,6 +50,9 @@ type Config struct {
 	Logf func(string)
 	// Mobile — узел на телефоне или планшете (объявляется в лобби: настольный ведущий приоритетнее).
 	Mobile bool
+	// LANPort и LANTargets — порт маячков локальной сети и адреса рассылки; пусто — LANPort и широковещание (задаются в тестах).
+	LANPort    int
+	LANTargets []string
 }
 
 // Node — долгоживущий узел приложения.
@@ -62,6 +65,8 @@ type Node struct {
 	advert bool
 	cs     convSet
 	lan    lanTries
+	beacon lanBeacon
+	subnets subnetNote
 	netMu  sync.Mutex
 	netAt  time.Time
 	since  int64
@@ -154,6 +159,7 @@ func NewNode(cfg Config) (*Node, error) {
 	})
 	h.SetStreamHandler(Protocol, n.onStream)
 	if !cfg.LoopbackOnly {
+		n.noteSubnets()
 		go n.watchNetEvents()
 		kd, err := dht.New(h, dht.Mode(dht.ModeClient), dht.BootstrapPeers(dht.GetDefaultBootstrapPeerAddrInfos()...))
 		if err != nil {
@@ -485,6 +491,7 @@ func (n *Node) Dial(ctx context.Context, inv Invite) (*Conn, error) {
 			n.logf("адреса локальной сети партнёра %s из другой подсети пропущены: %d из %d", short(id), all-len(direct), all)
 		}
 	}
+	n.noteSubnetsOf(id, inv.Addrs)
 	release := n.protect(append([]peer.ID{id}, relayPeers(relay)...)...)
 	ok := false
 	defer func() {

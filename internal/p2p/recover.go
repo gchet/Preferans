@@ -39,6 +39,7 @@ func (n *Node) NetworkChanged() int {
 	if n.cfg.LoopbackOnly {
 		return 0
 	}
+	n.noteSubnets()
 	n.clearBackoff(n.h.Peerstore().Peers()...)
 	peers := n.h.Network().Peers()
 	var wg sync.WaitGroup

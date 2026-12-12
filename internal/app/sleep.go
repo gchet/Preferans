@@ -82,7 +82,10 @@ func (a *App) sleepStep() bool {
 	a.mu.Unlock()
 	if next != lvl {
 		if next == sleepSoft {
-			a.p2pLog(fmt.Sprintf("сон: приложение в фоне и занятий нет уже %d мин — лобби и опрос комнаты остановлены", int(idle/time.Minute)))
+			a.p2pLog(fmt.Sprintf("сон: приложение в фоне и занятий нет уже %d мин — лобби, маячки локальной сети и опрос комнаты остановлены", int(idle/time.Minute)))
+			if node := a.currentNode(); node != nil {
+				node.PauseLAN(true)
+			}
 		} else {
 			a.p2pLog("сон: глубокий — сетевой узел закрыт (отключается в настройках подключения); проснётся при возвращении на экран")
 			a.closeNodeForSleep()

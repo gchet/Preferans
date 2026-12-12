@@ -361,6 +361,11 @@ func (a *App) join(code string, generation *uint64) error {
 			l.Status = "failed"
 		}
 		a.logLocked(locales.Text("go.internal.app.connect.text031"), c.Seat+1, e)
+		// Факт, а не догадка: адреса хоста в локальной сети лежат в других подсетях, чем сети этого устройства.
+		if verdict, mine, theirs := p2p.SubnetVerdict(c.Invite.Addrs); verdict == "different" {
+			a.setConnectionReasonLocked(0, "other_subnet")
+			a.logLocked("%s", fmt.Sprintf("хост в подсетях %s, это устройство в %s: по локальной сети не достать", strings.Join(theirs, ", "), strings.Join(mine, ", ")))
+		}
 		a.mu.Unlock()
 		return e
 	}

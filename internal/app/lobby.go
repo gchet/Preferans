@@ -149,6 +149,7 @@ func (a *App) lobbyLoop() {
 	if a.lobbyMobile {
 		node.SetMobile(true)
 	}
+	node.StartLAN()
 	delay := 8 * time.Second
 	if lobbyPeriod < delay {
 		delay = lobbyPeriod
@@ -180,6 +181,8 @@ func (a *App) lobbyLoop() {
 			if a.lobbyMobile {
 				node.SetMobile(true)
 			}
+			node.StartLAN()
+			node.PauseLAN(false)
 		}
 		a.lobbyTick(node, since)
 		delay = lobbyPeriod
@@ -208,6 +211,14 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 	if err != nil {
 		a.lobbyLog(fmt.Sprintf("лобби: объявления не прочитаны: %v", err))
 		anns = nil
+	}
+	// Соседи по локальной сети (UDP-маячки) — те же кандидаты, но без интернета и ntfy.
+	if lan := node.LANPeers(); len(lan) > 0 {
+		anns = p2p.MergeAnnouncements(anns, lan)
+		if err != nil {
+			a.lobbyLog(fmt.Sprintf("лобби: ntfy недоступен, кандидаты — соседи по локальной сети: %d", len(lan)))
+			err = nil
+		}
 	}
 	self := p2p.Announcement{ID: node.ID(), Since: since, At: time.Now().Unix()}
 	cands := []p2p.Announcement{self}

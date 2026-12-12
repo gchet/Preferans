@@ -818,6 +818,7 @@
   "web.connection.connecting": "Establishing connection",
   "web.connection.authenticating": "Verifying player connection",
   "web.connection.unreachable": "Player connection not established",
+  "web.connection.other_subnet": "The devices are in different Wi-Fi subnets (different networks or routers): connect them to the same network",
   "web.connection.host-unreachable": "Host disconnected; player state unknown",
   "web.connection.server": "No connection to the room service",
   "web.connection.pause": "Paused: {p0}",

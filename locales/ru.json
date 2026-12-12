@@ -818,6 +818,7 @@
   "web.connection.connecting": "Устанавливаем соединение",
   "web.connection.authenticating": "Проверяем подключение игрока",
   "web.connection.unreachable": "Связь с игроком не установлена",
+  "web.connection.other_subnet": "Устройства в разных подсетях Wi-Fi (разные сети или роутеры): подключите их к одной сети",
   "web.connection.host-unreachable": "Нет связи с ведущим; состояние игрока неизвестно",
   "web.connection.server": "Нет связи с сервисом комнат",
   "web.connection.pause": "Пауза: {p0}",

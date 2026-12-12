@@ -478,7 +478,20 @@ class MainActivity : Activity() {
             else toast(text("android.log.permission_denied"))
         }
     }
+    // Пока приложение на экране, принимаем широковещательные пакеты: так соседи по Wi-Fi находят друг друга без интернета.
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
+    private fun holdMulticast(on: Boolean) {
+        try {
+            if (on) {
+                if (multicastLock?.isHeld != true) {
+                    val wifi = applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager
+                    multicastLock = wifi.createMulticastLock("preferans:lan-ui").apply { setReferenceCounted(false); acquire() }
+                }
+            } else multicastLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Exception) {}
+    }
     override fun onPause() {
+        holdMulticast(false)
         // Приложение ушло с экрана: ядро может заснуть, если дальше нет ни партии, ни собравшихся игроков.
         try { Mobile.setForeground(false) } catch (_: Exception) {}
         if (::web.isInitialized) {
@@ -493,6 +506,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        holdMulticast(true)
         if (::web.isInitialized) {
             web.onResume()
             web.evaluateJavascript("window.dispatchEvent(new Event('preferans-voice-resume'))", null)

@@ -24,6 +24,7 @@ import android.os.PowerManager
 class KeepAliveService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     companion object {
         // Состояние службы для журнала: пауза приложения при живых блокировках указывает на систему, а не на нашу службу.
@@ -83,6 +84,13 @@ class KeepAliveService : Service() {
             }
         } catch (_: Exception) {}
         try {
+            // Без неё Wi-Fi при погашенном экране отбрасывает широковещательные пакеты, а по ним соседи находят друг друга без интернета.
+            if (multicastLock?.isHeld != true) {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                multicastLock = wifi.createMulticastLock("preferans:lan").apply { setReferenceCounted(false); acquire() }
+            }
+        } catch (_: Exception) {}
+        try {
             if (wakeLock?.isHeld != true) {
                 val power = getSystemService(POWER_SERVICE) as PowerManager
                 // Не дольше 6 часов: партия не длится дольше, а забытая блокировка не посадит батарею.
@@ -97,6 +105,8 @@ class KeepAliveService : Service() {
     private fun releaseLocks() {
         try { wifiLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
         try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
+        try { multicastLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
+        multicastLock = null
         wifiLock = null
         wakeLock = null
         wakeHeld = false
