@@ -7,8 +7,10 @@ import (
 	"time"
 )
 
-// Bidding and the discard chosen by simulation must be accepted by the engine, and
-// SearchBotCommand must actually use the simulation for those stages.
+// Bidding and the discard chosen by simulation must be accepted by the engine as the
+// application receives them: with their own ID, seat and revision. The app used to fall back
+// to BotCommand on every simulated decision because the engine rejects a command without an
+// ID, which silently kept the simulation out of the shipped game.
 func TestSimBotCommandsAreLegal(t *testing.T) {
 	simulated := 0
 	for _, players := range []int{3, 4} {
@@ -32,7 +34,7 @@ func TestSimBotCommandsAreLegal(t *testing.T) {
 				}
 				var command Command
 				if s.Stage == "trick" {
-					command = Command{Seat: 0, Action: "collect"}
+					command = Command{ID: ID(), Seat: 0, Revision: s.Revision, Action: "collect"}
 				} else {
 					seat := s.Actor()
 					v := s.View(seat)
@@ -44,13 +46,13 @@ func TestSimBotCommandsAreLegal(t *testing.T) {
 						cancel()
 						if stats.Samples > 0 {
 							simulated++
+							if found.ID == "" || found.Seat != seat || found.Revision != s.Revision {
+								t.Fatalf("%d players, seed %d, stage %s: simulated command is not appliable: %+v", players, seed, s.Stage, found)
+							}
 							command = found
 						}
 					}
-					command.Seat = seat
 				}
-				command.ID = ID()
-				command.Revision = s.Revision
 				next, err := Apply(s, command, nil)
 				if err != nil {
 					t.Fatalf("%d players, seed %d, stage %s, action %s: %v", players, seed, s.Stage, command.Action, err)

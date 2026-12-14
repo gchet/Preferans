@@ -126,8 +126,12 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 		return command, result
 	}
 	command := BotCommand(v)
+	// The simulated decisions are applied by the caller exactly like the rule bot's: the
+	// engine accepts a command only with its own non-empty ID and the current revision, and
+	// silently falls back to BotCommand otherwise.
 	if v.Stage == "defend" && options.OwnWhist {
 		if simulated, samples, ok := SimWhistCommand(ctx, v, options.Seed, options.SimSamples); ok {
+			simulated.ID, simulated.Seat, simulated.Revision = ID(), v.Seat, v.Revision
 			stats.Samples = samples
 			stats.Elapsed = time.Since(start)
 			return simulated, stats
@@ -135,6 +139,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	}
 	if v.Stage != "play" && options.SimSamples > 0 {
 		if simulated, samples, ok := simBotCommand(ctx, situation, options); ok {
+			simulated.ID, simulated.Seat, simulated.Revision = ID(), v.Seat, v.Revision
 			stats.Samples = samples
 			stats.Elapsed = time.Since(start)
 			return simulated, stats
