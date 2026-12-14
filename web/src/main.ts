@@ -777,6 +777,8 @@ document.addEventListener("click", e => {
   if (save) save.hidden = !["game", "ai"].includes(tab.dataset.settingsTab || "");
 });
 let settingsSaving = false;
+// Изменение, пришедшее во время сохранения, не теряется: оно запомнено и сохраняется следом.
+let settingsPending = false;
 // Регулятор усиления голоса: значение и звук меняются сразу, пока ползунок двигают (сохранение — по отпусканию).
 document.addEventListener("input", e => {
   const el = e.target as HTMLInputElement;
@@ -808,45 +810,53 @@ function bidRiskFrom(d: FormData): number {
   return Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 0.05;
 }
 async function autosaveSettings() {
-  const form = document.querySelector<HTMLFormElement>("#settings-form");
-  if (!form || settingsSaving) return;
+  if (settingsSaving) {
+    settingsPending = true;
+    return;
+  }
+  if (!document.querySelector("#settings-form")) return;
   settingsSaving = true;
   try {
-    // A busy app drops user actions; wait for it instead of losing the change.
-    for (let i = 0; i < 200 && busy; i++) await new Promise(r => setTimeout(r, 25));
-    await run(async () => {
-      const d = new FormData(form);
-      const voicePath = String(d.get("voice-path") || "auto");
-      if (voicePath === "auto" || voicePath === "webrtc" || voicePath === "table") voice.setPath(voicePath);
-      voice.setBoost(d.has("voice-boost"), Number(d.get("voice-gain")));
-      if (document.querySelector("#settings-form [name=voice-restore]")) voice.setRestoreAfterUnlock(d.has("voice-restore"));
-      const serviceCode = String(d.get("room-service-url") || "").trim();
-      if (form.querySelector("[name=room-service-url]") && serviceCode !== (appearance.roomServiceURL || "")) await rpc("room-service", {url: serviceCode});
-      await saveTypedName();
-      await rpc("appearance", {
-        appearance: {
-          ...appearance,
-          localOnly: d.has("local-only"),
-          passPriceHint: d.has("pass-price-hint"),
-          poolDots: d.has("pool-dots"),
-          botBidRisk: bidRiskFrom(d),
-          debug: d.has("debug-auction") || d.has("debug-play"),
-          debugAuction: d.has("debug-auction"),
-          debugPlay: d.has("debug-play"),
-          deck: String(d.get("deck")),
-          cardFrames: Object.fromEntries(decks.map(([id]) => [id, d.has(`frame-${id}`)])),
-          largeIndices: String(d.get("deck")) === "english",
-          back: String(d.get("back") || "plaid"),
-          toothStyle: d.get("tooth") === "molar" ? "molar" : "shark",
-          logDisabled: !d.has("log-enabled"),
-          logPath: String(d.get("log-path") ?? appearance.logPath ?? "").trim(),
-          autoUpdate: d.has("auto-update"),
-          deepSleep: window.PreferansAndroid ? d.has("deep-sleep") : appearance.deepSleep,
-          ntfyServers: String(d.get("ntfy-servers") || "").trim(),
-          defaultRoom: String(d.get("default-room") ?? appearance.defaultRoom ?? ""),
-        },
+    do {
+      settingsPending = false;
+      const form = document.querySelector<HTMLFormElement>("#settings-form");
+      if (!form) break;
+      // A busy app drops user actions; wait for it instead of losing the change.
+      for (let i = 0; i < 200 && busy; i++) await new Promise(r => setTimeout(r, 25));
+      await run(async () => {
+        const d = new FormData(form);
+        const voicePath = String(d.get("voice-path") || "auto");
+        if (voicePath === "auto" || voicePath === "webrtc" || voicePath === "table") voice.setPath(voicePath);
+        voice.setBoost(d.has("voice-boost"), Number(d.get("voice-gain")));
+        if (document.querySelector("#settings-form [name=voice-restore]")) voice.setRestoreAfterUnlock(d.has("voice-restore"));
+        const serviceCode = String(d.get("room-service-url") || "").trim();
+        if (form.querySelector("[name=room-service-url]") && serviceCode !== (appearance.roomServiceURL || "")) await rpc("room-service", {url: serviceCode});
+        await saveTypedName();
+        await rpc("appearance", {
+          appearance: {
+            ...appearance,
+            localOnly: d.has("local-only"),
+            passPriceHint: d.has("pass-price-hint"),
+            poolDots: d.has("pool-dots"),
+            botBidRisk: bidRiskFrom(d),
+            debug: d.has("debug-auction") || d.has("debug-play"),
+            debugAuction: d.has("debug-auction"),
+            debugPlay: d.has("debug-play"),
+            deck: String(d.get("deck")),
+            cardFrames: Object.fromEntries(decks.map(([id]) => [id, d.has(`frame-${id}`)])),
+            largeIndices: String(d.get("deck")) === "english",
+            back: String(d.get("back") || "plaid"),
+            toothStyle: d.get("tooth") === "molar" ? "molar" : "shark",
+            logDisabled: !d.has("log-enabled"),
+            logPath: String(d.get("log-path") ?? appearance.logPath ?? "").trim(),
+            autoUpdate: d.has("auto-update"),
+            deepSleep: window.PreferansAndroid ? d.has("deep-sleep") : appearance.deepSleep,
+            ntfyServers: String(d.get("ntfy-servers") || "").trim(),
+            defaultRoom: String(d.get("default-room") ?? appearance.defaultRoom ?? ""),
+          },
+        });
       });
-    });
+    } while (settingsPending && document.querySelector("#settings-form"));
   } finally {
     settingsSaving = false;
   }
