@@ -126,6 +126,11 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 		return command, result
 	}
 	command := BotCommand(v)
+	// The debug preset the host set for the bots before the deal (pass or misere) belongs to
+	// the rule bot: the simulation would bid over the host's choice.
+	if v.Stage == "auction" && v.DebugBots != "" && v.Players[v.Seat].Bot {
+		return command, stats
+	}
 	// The simulated decisions are applied by the caller exactly like the rule bot's: the
 	// engine accepts a command only with its own non-empty ID and the current revision, and
 	// silently falls back to BotCommand otherwise.
