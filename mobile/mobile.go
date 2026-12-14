@@ -54,6 +54,19 @@ func SetForeground(on bool) {
 var current *app.App
 var pendingKind string
 var pendingValidated bool
+var pendingVPN string
+
+// SetVPNAddresses сообщает адреса VPN-сетей устройства через запятую (NetGuard и др.): они исключаются из локальных
+// адресов для приглашений и объявлений. Пустая строка — VPN нет.
+func SetVPNAddresses(csv string) {
+	mu.Lock()
+	pendingVPN = csv
+	a := current
+	mu.Unlock()
+	if a != nil {
+		a.SetVPNAddresses(csv)
+	}
+}
 
 // SetNetworkKind передаёт тип основной сети Android («wifi», «cellular», «ethernet», «vpn», через «+», либо «none»)
 // и признак, что доступ в интернет подтверждён системой. Нужен только для журнала. Может прийти до Start.
@@ -90,6 +103,9 @@ func Start(dataDir string) (string, error) {
 	current = a
 	if pendingKind != "" {
 		a.SetNetworkKind(pendingKind, pendingValidated)
+	}
+	if pendingVPN != "" {
+		a.SetVPNAddresses(pendingVPN)
 	}
 	return url, nil
 }

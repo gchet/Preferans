@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"math"
+	"sort"
 )
 
 // Value of passing for a concrete hand, by simulation of the all-pass deal (raspasy).
@@ -120,8 +121,20 @@ func simPassValue(ctx context.Context, opt *SimOptions, v View, seed int64) (flo
 	}
 	later := e.active[at+1:]
 	price := simNextPassPrice(v)
+	risk := 0.0
+	riskFrom := max(opt.PassRiskMinStreak, 1)
+	if opt.PassRisk > 0 && v.PassStreak >= riskFrom {
+		risk = min(opt.PassRisk, 0.5)
+	}
+	// BidRisk is the host's aggressiveness knob and applies at every raspasy price. It is not
+	// the quantile itself (a bigger percentile there means a *less* pessimistic pass), but the
+	// share of the way from the mean to the 5th percentile: 0 keeps the mean, 0.05 prices the
+	// pass a little closer to its tail, 1 prices it at the tail outright. The mean suits a
+	// player who discards well; the tail suits a hand that keeps its tricks and pays.
+	bidRisk := min(max(opt.BidRisk, 0), 1)
 	mine := simMask(v.Hand)
 	total := 0.0
+	var values []float64
 	for s := 0; s < opt.Samples; s++ {
 		if ctx.Err() != nil {
 			return 0, false
@@ -132,14 +145,31 @@ func simPassValue(ctx context.Context, opt *SimOptions, v View, seed int64) (flo
 		for _, seat := range later {
 			bidder = bidder || simWouldBid(opt, simCards(hands[seat]), simBidFloor(opt, v))
 		}
-		if bidder {
-			total += opt.PassValue
-			continue
+		value := opt.PassValue
+		if !bidder {
+			taken := e.passPlayout(hands, [2]Card{u[0], u[1]})
+			value = e.scorePass(taken, price)[me]
 		}
-		taken := e.passPlayout(hands, [2]Card{u[0], u[1]})
-		total += e.scorePass(taken, price)[me]
+		values = append(values, value)
+		total += value
 	}
-	return total / float64(opt.Samples), true
+	mean := total / float64(opt.Samples)
+	if risk <= 0 && bidRisk <= 0 {
+		return mean, true
+	}
+	sort.Float64s(values)
+	if bidRisk > 0 {
+		if q := values[min(len(values)-1, int(0.05*float64(len(values))))]; q < mean {
+			mean -= bidRisk * (mean - q)
+		}
+	}
+	if risk > 0 {
+		// The deal is dear: price the pass at its lower quantile, never above the mean.
+		if q := values[min(len(values)-1, int(risk*float64(len(values))))]; q < mean {
+			return q, true
+		}
+	}
+	return mean, true
 }
 
 // simPassBaseline is the value of passing that a contract has to beat: the simulated value

@@ -47,6 +47,15 @@ type SearchOptions struct {
 	// PassExitStreak makes the pass-value model respect the pass-exit level after a raspasy
 	// (see SimOptions.PassExitStreak).
 	PassExitStreak bool
+	// PassRisk values a pass into a dearer-than-base raspasy by a lower quantile of the
+	// sampled results instead of their mean (see SimOptions.PassRisk).
+	PassRisk float64
+	// PassRiskMinStreak is the lowest pass streak at which PassRisk applies (1 = the second
+	// raspasy in a row, 2 = the third).
+	PassRiskMinStreak int
+	// BidRisk is how aggressively the bot trades: the value of passing moves this share of the
+	// way from the mean of the sampled all-pass deals to their tail (see SimOptions.BidRisk).
+	BidRisk float64
 	// Enumerate is the largest number of deals listed and all searched, when the unknown
 	// cards allow so few; above Samples it lets the late game be solved over every deal.
 	Enumerate int

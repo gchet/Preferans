@@ -3,6 +3,7 @@ package app
 import "preferans/locales"
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"preferans/internal/game"
@@ -21,7 +22,7 @@ type Appearance struct {
 	Debug          bool            `json:"debug"`
 	PassPriceHint  *bool           `json:"passPriceHint,omitempty"`
 	PoolDots       *bool           `json:"poolDots,omitempty"`     // пуля и гора нарастающим итогом через точку; пусто — включено
-	BotPassWhist   *bool           `json:"botPassWhist,omitempty"` // боты этого ведущего пасуют на вистах; пусто — включено
+	BotBidRisk     *float64        `json:"botBidRisk,omitempty"`   // насколько агрессивно торгуются боты этого ведущего; пусто — 0.05
 	PlayerCount    int             `json:"playerCount,omitempty"`
 	PoolTarget     int             `json:"poolTarget,omitempty"`
 	DefaultRoom    string          `json:"defaultRoom"`
@@ -220,5 +221,13 @@ func (p *Appearance) migrateDeck() {
 	}
 }
 
-// BotPassesWhist tells whether the bots of this host always pass when asked to whist.
-func (a Appearance) BotPassesWhist() bool { return a.BotPassWhist == nil || *a.BotPassWhist }
+// BotBidRiskValue is how aggressively the bots of this host trade: the pass is priced this
+// share of the way from the mean to the tail of the simulated all-pass deals (see
+// game.SimOptions.BidRisk). The settings offer 0 to 1; anything outside is clamped, so a
+// hand-edited file cannot make the bot bid at random.
+func (a Appearance) BotBidRiskValue() float64 {
+	if a.BotBidRisk == nil {
+		return 0.05
+	}
+	return math.Min(math.Max(*a.BotBidRisk, 0), 1)
+}

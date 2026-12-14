@@ -92,6 +92,24 @@ type SimOptions struct {
 	// 7 auctions of 200 and is worth -0.30 +- 0.28 points a deal, so it is not used. The high
 	// all-pass rate after a raspasy is the rule itself (only a seven can enter), not the model.
 	PassExitStreak bool
+	// PassRisk values a plain pass into a dearer-than-base raspasy by this quantile of the
+	// sampled results instead of their mean (0 keeps the mean; 0.1 is the tenth percentile).
+	// The mean is the right value for a raspasy at the base price, but the sampled playouts
+	// are the rollout heuristic, which lets a hand with nothing to discard keep its tricks;
+	// the table search of all three seats then makes exactly that hand take seven or more.
+	// On the deals that cost that much the sampled mean is therefore far too kind, and at a
+	// doubled or quadrupled price the loss it hides is what makes a pass look cheaper than the
+	// "without three" exit. The quantile is the price of that tail, and it is only paid where
+	// the rules make the tail expensive (a later raspasy), not on the first one.
+	PassRisk float64
+	// PassRiskMinStreak is the lowest pass streak at which PassRisk applies. 1, the default,
+	// is the second raspasy in a row (the doubled price); 2 is the third (the quadrupled one).
+	PassRiskMinStreak int
+	// BidRisk is how aggressively the auction is played, at every raspasy price: the pass is
+	// valued this share of the way from the mean of the sampled all-pass deals to their 5th
+	// percentile (0 the mean, 1 the tail). A hand whose raspasy is likely to hurt is then bid
+	// on rather than passed. The host sets it from the settings (default 0.05).
+	BidRisk float64
 }
 
 // simPassPenalty is the extra loss, in points, of passing with this many aces: the mean
@@ -338,8 +356,9 @@ func simBeliefWeight(opt *SimOptions, hand []Card, c Contract) float64 {
 // discard with the final contract by simulation. The bool is false when the
 // stage is not covered (misere keeps the application's rules), when the context
 // ends first, or when simulation has nothing better than the default bot; the
-// caller then uses BotCommand. The int is the number of samples evaluated. The
-// bots of the deal pass when asked to whist; simBotCommand takes the other case.
+// caller then uses BotCommand. The int is the number of samples evaluated. Bots
+// always decide the whist themselves (simBotCommand); the defence stage never passes
+// by rule.
 func SimBotCommand(ctx context.Context, situation BotSituation, seed int64, samples int) (Command, int, bool) {
 	return simBotCommand(ctx, situation, SearchOptions{Seed: seed, SimSamples: samples})
 }
@@ -353,6 +372,9 @@ func simBotCommand(ctx context.Context, situation BotSituation, options SearchOp
 	opt.DefendSim, opt.BidSigma, opt.OwnWhist = options.DefendSim, options.BidSigma, ownWhist
 	opt.UseEval, opt.EvalCalibrate = options.UseEval, options.EvalCalibrate
 	opt.PassExitStreak = options.PassExitStreak
+	opt.PassRisk = options.PassRisk
+	opt.PassRiskMinStreak = options.PassRiskMinStreak
+	opt.BidRisk = options.BidRisk
 	// Passing is valued by simulating the all-pass deal of the concrete hand instead of the
 	// table by aces (the table was worth +0.095 points a deal over a bare pass; the simulation
 	// with the level calibration below beat the table by +0.192 +- 0.074 points a deal over
@@ -393,9 +415,10 @@ func simBotCommand(ctx context.Context, situation BotSituation, options SearchOp
 
 // SimWhistCommand decides whist or pass in the defence stage by simulation. The
 // sampled declarer hands are weighted by how well they fit the contract. The lab
-// found this about as good as always passing, so the application uses it only when
-// the host switches the bot's forced pass off. The bool is false when the stage is
-// not covered or the context ends; the caller then passes.
+// found this about as good as always passing, and an audit of the decisions found the
+// model rather over- than under-whistling, so the application always uses it. The
+// bool is false when the stage is not covered or the context ends; the caller then
+// passes.
 func SimWhistCommand(ctx context.Context, v View, seed int64, samples int) (Command, int, bool) {
 	opt := DefaultSimOptions()
 	opt.Samples = 100

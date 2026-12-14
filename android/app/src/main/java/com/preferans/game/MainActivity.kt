@@ -516,8 +516,23 @@ class MainActivity : Activity() {
         // После блокировки экрана сокеты могли умереть: проверяем соединения и сбрасываем штрафы повторных попыток.
         Mobile.networkChanged()
     }
+    // Адреса VPN-сетей (NetGuard и другие VPN-сервисы создают туннель с собственным адресом и становятся сетью по умолчанию
+    // при каждом сбое Wi-Fi) сообщаем ядру: они не годятся как адреса локальной сети для приглашений и объявлений.
+    @Suppress("DEPRECATION")
+    private fun reportVpnAddresses(cm: ConnectivityManager) {
+        try {
+            val ips = ArrayList<String>()
+            for (n in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(n) ?: continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                cm.getLinkProperties(n)?.linkAddresses?.forEach { la -> la.address.hostAddress?.substringBefore('%')?.let { ips.add(it) } }
+            }
+            Mobile.setVPNAddresses(ips.joinToString(","))
+        } catch (_: Exception) {}
+    }
     // Тип основной сети (Wi-Fi, мобильная, ...) нужен только журналу: по нему видно, что телефон ушёл с домашней Wi-Fi.
     private fun reportNetworkKind(cm: ConnectivityManager, network: Network) {
+        reportVpnAddresses(cm)
         try {
             val caps = cm.getNetworkCapabilities(network) ?: return
             val kinds = ArrayList<String>()
@@ -535,7 +550,7 @@ class MainActivity : Activity() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { reportNetworkKind(cm, network); Mobile.networkChanged() }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { reportNetworkKind(cm, network) }
-            override fun onLost(network: Network) { try { Mobile.setNetworkKind("none", false) } catch (_: Exception) {} }
+            override fun onLost(network: Network) { reportVpnAddresses(cm); try { Mobile.setNetworkKind("none", false) } catch (_: Exception) {} }
         }
         try { cm.registerDefaultNetworkCallback(callback); networkCallback = callback } catch (_: Exception) {}
     }

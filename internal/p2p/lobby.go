@@ -39,7 +39,7 @@ func (n *Node) Since() int64 { return n.since }
 func (n *Node) relayAddrs() []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, a := range n.h.Addrs() {
+	for _, a := range n.sortedAddrs() {
 		s := a.String()
 		k := strings.Index(s, "/p2p-circuit")
 		if k < 0 {
@@ -96,6 +96,24 @@ func (n *Node) Announce(ctx context.Context, since int64) error {
 // AnnounceAddrs — адреса, которые Announce опубликовал бы сейчас (пусто, пока relay не зарезервирован).
 // По их изменению приложение объявляется сразу, не дожидаясь периода лобби.
 func (n *Node) AnnounceAddrs() []string { return n.announceAddrs() }
+
+// AnnounceNets — подсети /24 адресов локальной сети, которые узел объявил бы сейчас (для журнала): «192.168.88.x».
+func (n *Node) AnnounceNets() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range n.announceAddrs() {
+		parts := strings.Split(s, "/")
+		if len(parts) > 2 && parts[1] == "ip4" && !strings.Contains(s, "/p2p-circuit") {
+			if o := strings.Split(parts[2], "."); len(o) == 4 {
+				if net := o[0] + "." + o[1] + "." + o[2] + ".x"; !seen[net] {
+					seen[net] = true
+					out = append(out, net)
+				}
+			}
+		}
+	}
+	return out
+}
 
 // AnnounceCounts — сколько адресов relay и локальной сети узел объявил бы сейчас (для журнала).
 func (n *Node) AnnounceCounts() (relay, lan int) {

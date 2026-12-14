@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"preferans/config"
+	"sort"
 	"strings"
 	"time"
 
@@ -434,15 +435,27 @@ func (a *App) lobbyLog(note string) {
 	}
 }
 
+// lobbyChangeEvery — как часто можно переобъявляться из-за смены адресов, если relay-адреса были и есть.
+const lobbyChangeEvery = 2 * time.Minute
+
 // lobbyAnnounce публикует объявление не чаще периода лобби. Пока у узла нет адресов relay, повторяет на следующем опросе.
 func (a *App) lobbyAnnounce(ctx context.Context, node *p2p.Node, since int64) {
 	if time.Now().Before(a.lobbyBlockedTill) {
 		return // ntfy ответил 429: не усугубляем, повторим после паузы
 	}
-	addrs := strings.Join(node.AnnounceAddrs(), ",")
+	list := append([]string(nil), node.AnnounceAddrs()...)
+	sort.Strings(list)
+	addrs := strings.Join(list, ",")
 	// Адреса relay сменились (после потери сети резервирование новое): ведущий объявляется сразу, иначе остальные
 	// ещё целый период ищут его по устаревшим адресам.
 	if addrs == a.lobbyAddrs && time.Since(a.lobbyAnnounced) < lobbyAnnounceEvery()-time.Second {
+		return
+	}
+	// Но не чаще раза в lobbyChangeEvery, пока и прежнее, и новое объявление содержат relay: суточный лимит сообщений ntfy
+	// на один IP общий для всех устройств дома, и объявление «при каждом изменении» (на планшетах 12.12 — каждую минуту)
+	// съедало его к вечеру.
+	if addrs != a.lobbyAddrs && !a.lobbyAnnounced.IsZero() && time.Since(a.lobbyAnnounced) < lobbyChangeEvery &&
+		strings.Contains(a.lobbyAddrs, "/p2p-circuit") && strings.Contains(addrs, "/p2p-circuit") {
 		return
 	}
 	if err := node.Announce(ctx, since); err != nil {
@@ -466,7 +479,11 @@ func (a *App) lobbyAnnounce(ctx context.Context, node *p2p.Node, since int64) {
 		if relay == 0 {
 			note = " — без relay-адресов узел недостижим из другой сети"
 		}
-		a.p2pLog(fmt.Sprintf("лобби: объявление отправлено (relay-адресов: %d, адресов локальной сети: %d)%s", relay, lan, note))
+		nets := strings.Join(node.AnnounceNets(), ", ")
+		if nets == "" {
+			nets = "нет"
+		}
+		a.p2pLog(fmt.Sprintf("лобби: объявление отправлено (relay-адресов: %d, адресов локальной сети: %d, сети: %s)%s", relay, lan, nets, note))
 	}
 }
 

@@ -63,6 +63,9 @@ func labWhistSim(opt *LabSim) LabHook {
 //	ownwhist=1           the bid-side model assumes the bot whists when defending (default: it passes, so the defence is worth nothing and defendsim is inert)
 //	defendsim=W          value passing by simulating the defence of the contract already bid (1 = fully)
 //	bidsigma=S           weigh sampled deals by how likely the other seats' calls were for their hands (tricks)
+//	passrisk=Q           value a pass into a dearer raspasy at the Q-th quantile of the sampled results
+//	passriskat=K         lowest pass streak at which passrisk applies (default 1: the doubled price)
+//	bidrisk=Q            value the pass at the Q-th quantile at every price: the bidding-aggression knob
 //	passsim=W            value passing by simulating the all-pass deal of the hand (1 = fully, replaces passaces)
 //	passshift=S          tricks threshold shift at which a later bidder is assumed to bid (passsim)
 //	bias6..bias10=B      add B points to the simulated value of contracts of that level (calibration)
@@ -139,6 +142,12 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Sim.PassFallback = number != 0
 		case "streakexit":
 			p.Sim.PassExitStreak = number != 0
+		case "passrisk":
+			p.Sim.PassRisk = number
+		case "passriskat":
+			p.Sim.PassRiskMinStreak = int(number)
+		case "bidrisk":
+			p.Sim.BidRisk = number
 		case "ownwhist":
 			p.Sim.OwnWhist = number != 0
 		case "oldtie":

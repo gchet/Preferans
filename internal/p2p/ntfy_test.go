@@ -53,3 +53,28 @@ func TestLobbyWorksWhenOneNtfyServerIsDown(t *testing.T) {
 		t.Fatal("без доступных серверов чтение должно вернуть ошибку")
 	}
 }
+
+// По умолчанию лобби использует собственный сервер ntfy и публичный как запасной (в таком порядке); единственный адрес
+// NtfyURL (тесты) и список пользователя переопределяют умолчание.
+func TestDefaultNtfyServers(t *testing.T) {
+	oldURL := NtfyURL
+	defer func() { NtfyURL = oldURL; SetNtfyServers(nil) }()
+	NtfyURL = ""
+	SetNtfyServers(nil)
+	got := ntfyServers()
+	if len(got) != 2 || got[0] != "https://ntfy.gc-vps.duckdns.org" || got[1] != "https://ntfy.sh" {
+		t.Fatalf("умолчание: %v", got)
+	}
+	got[0] = "изменено" // возвращается копия
+	if ntfyServers()[0] != "https://ntfy.gc-vps.duckdns.org" {
+		t.Fatal("умолчание нельзя менять снаружи")
+	}
+	NtfyURL = "http://127.0.0.1:1"
+	if got := ntfyServers(); len(got) != 1 || got[0] != NtfyURL {
+		t.Fatalf("NtfyURL: %v", got)
+	}
+	SetNtfyServers([]string{"https://example.org"})
+	if got := ntfyServers(); len(got) != 1 || got[0] != "https://example.org" {
+		t.Fatalf("список пользователя: %v", got)
+	}
+}

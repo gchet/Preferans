@@ -82,7 +82,9 @@ function tallyPiece(entries: number[], key: "pool" | "mountain"): string {
     const level = x >= 100 ? Math.floor(x / 100) : 0;
     const sign = level > 0 && (i === 0 || level !== previous) ? HUNDRED_SIGN.repeat(level) : "";
     previous = level;
-    return sign + (level > 0 ? x % 100 : x);
+    // A whole hundred is just the sign: 100 is "⌀", not "⌀0".
+    const rest = level > 0 ? x % 100 : x;
+    return sign + (rest === 0 ? "" : rest);
   }).join(".");
 }
 export function runningTally(v: ScoreView, key: "pool" | "mountain", seat: number, maxChars: number): string {

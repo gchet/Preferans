@@ -13,8 +13,11 @@ import (
 	"time"
 )
 
-// Серверы ntfy. По умолчанию один публичный (NtfyURL). Пользователь может перечислить несколько: объявления
-// публикуются на всех, а читаются со всех параллельно, поэтому недоступность одного сервера ничего не ломает.
+// Серверы ntfy. По умолчанию два (DefaultNtfyServers): собственный сервер автора на gc-vps (его доступность и лимиты
+// под контролем) и публичный ntfy.sh как запасной. Пользователь может задать свой список: объявления публикуются на всех
+// серверах, а читаются со всех параллельно, поэтому недоступность одного сервера ничего не ломает.
+var DefaultNtfyServers = []string{"https://ntfy.gc-vps.duckdns.org", "https://ntfy.sh"}
+
 var (
 	ntfyMu   sync.RWMutex
 	ntfyList []string
@@ -61,7 +64,10 @@ func ntfyServers() []string {
 	ntfyMu.RLock()
 	defer ntfyMu.RUnlock()
 	if len(ntfyList) == 0 {
-		return []string{NtfyURL}
+		if NtfyURL != "" {
+			return []string{NtfyURL}
+		}
+		return append([]string(nil), DefaultNtfyServers...)
 	}
 	return append([]string(nil), ntfyList...)
 }

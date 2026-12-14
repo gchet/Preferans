@@ -116,6 +116,17 @@ func (s *subnetNote) due(id peer.ID) bool {
 	return true
 }
 
+// SharesPublicIP: у партнёра среди известных адресов есть публичный с тем же IP, что у нас, то есть устройства стоят за
+// одним внешним адресом (одна квартира, один роутер). Только при этом разные подсети — повод для подсказки «подключите
+// оба к одной сети»: удалённые игроки всегда в других подсетях, и это не неисправность.
+func (n *Node) SharesPublicIP(id string) bool {
+	pid, err := peer.Decode(id)
+	if err != nil {
+		return false
+	}
+	return sharesNAT(n.publicIPs(), n.h.Peerstore().Addrs(pid))
+}
+
 // noteSubnets пишет в журнал подсети устройства, когда они изменились.
 func (n *Node) noteSubnets() {
 	if n.cfg.LoopbackOnly {
@@ -142,7 +153,11 @@ func (n *Node) noteSubnetsOf(id peer.ID, addrs []string) {
 	verdict, mine, theirs := SubnetVerdict(addrs)
 	switch verdict {
 	case "different":
-		n.logf("сеть: партнёр %s в подсетях %s, это устройство в %s: подсети разные, по локальной сети его не достать (разные Wi-Fi сети или роутеры?)", short(id), strings.Join(theirs, ", "), strings.Join(mine, ", "))
+		if sameSite := sharesNAT(n.publicIPs(), n.h.Peerstore().Addrs(id)); sameSite {
+			n.logf("сеть: партнёр %s за тем же внешним адресом, но в подсетях %s, а это устройство в %s: по локальной сети его не достать (разные Wi-Fi сети или роутеры?)", short(id), strings.Join(theirs, ", "), strings.Join(mine, ", "))
+		} else {
+			n.logf("сеть: партнёр %s в подсетях %s, это устройство в %s: подсети разные (внешний адрес не совпадает или неизвестен — это другая сеть)", short(id), strings.Join(theirs, ", "), strings.Join(mine, ", "))
+		}
 	case "same":
 		n.logf("сеть: партнёр %s в подсетях %s, это устройство в %s: подсеть общая", short(id), strings.Join(theirs, ", "), strings.Join(mine, ", "))
 	}

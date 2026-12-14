@@ -91,6 +91,11 @@ var _ = network.Connected
 // На Android перечисление интерфейсов недоступно — тогда список пуст.
 func virtualInterfaceIPs() map[string]bool {
 	out := map[string]bool{}
+	if m := extraVirtual.Load(); m != nil {
+		for k := range *m { // адреса VPN, названные оболочкой Android (имён интерфейсов там не видно)
+			out[k] = true
+		}
+	}
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return out

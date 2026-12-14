@@ -306,6 +306,15 @@ func hasRelay(a []string) bool {
 	return false
 }
 
+// sortedAddrs — адреса узла в стабильном порядке. Порядок n.h.Addrs() от вызова к вызову разный, и при нескольких
+// резервациях relay набор «первых трёх» менялся: приложение считало объявление изменившимся и публиковало его в ntfy
+// каждую минуту вместо раза в пять (на планшетах 12.12 до 25 объявлений в час, отсюда ответы 429 по вечерам).
+func (n *Node) sortedAddrs() []ma.Multiaddr {
+	addrs := append([]ma.Multiaddr(nil), n.h.Addrs()...)
+	sort.Slice(addrs, func(i, j int) bool { return addrs[i].String() < addrs[j].String() })
+	return addrs
+}
+
 func (n *Node) pick() []string {
 	var out []string
 	seen := map[string]bool{}
@@ -327,7 +336,7 @@ func (n *Node) pick() []string {
 			lans = append(lans, lanCand{s, r})
 		}
 	}
-	for _, a := range n.h.Addrs() {
+	for _, a := range n.sortedAddrs() {
 		s := a.String()
 		if k := strings.Index(s, "/p2p-circuit"); k >= 0 {
 			id := s[strings.LastIndex(s[:k], "/")+1 : k]
@@ -360,7 +369,12 @@ func (n *Node) pick() []string {
 			}
 		}
 	}
-	sort.SliceStable(lans, func(i, j int) bool { return lans[i].rank < lans[j].rank })
+	sort.SliceStable(lans, func(i, j int) bool {
+		if lans[i].rank != lans[j].rank {
+			return lans[i].rank < lans[j].rank
+		}
+		return lans[i].s < lans[j].s
+	})
 	for i, c := range lans {
 		if i >= 6 {
 			break
@@ -381,6 +395,8 @@ func lanRank(a ma.Multiaddr, outIP net.IP, virtual map[string]bool) int {
 	switch {
 	case ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified():
 		return -1
+	case isExtraVirtual(ip):
+		return -1 // туннель VPN (адрес назван оболочкой Android): даже как маршрут по умолчанию он не адрес сети
 	case outIP != nil && ip.Equal(outIP):
 		return 0
 	case virtual[ip.String()]:
@@ -770,6 +786,10 @@ func outboundIP() net.IP {
 	defer c.Close()
 	if u, ok := c.LocalAddr().(*net.UDPAddr); ok && u.IP.To4() != nil && !u.IP.IsUnspecified() && !u.IP.IsLoopback() {
 		outboundAddr = u.IP.To4()
+	}
+	if isExtraVirtual(outboundAddr) {
+		// Маршрут по умолчанию — туннель VPN (NetGuard и т.п.): настоящей локальной сетью считаем Wi-Fi.
+		outboundAddr = physicalPrivateIP()
 	}
 	return outboundAddr
 }
