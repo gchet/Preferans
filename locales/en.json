@@ -468,6 +468,8 @@
   "web.rooms.text003": "Table created by {p0}. Reconnecting the original participants.",
   "web.rooms.text004": "Return to table",
   "web.rooms.text005": "No connection to the room service. Reconnecting…",
+  "web.rooms.stale": "The rooms host is unreachable: showing the saved list. Joining and creating rooms will wait for the host.",
+  "web.rooms.stale_live": "no data",
   "web.rooms.text006": "Change room",
   "web.rooms.text007": "Unavailable room",
   "web.rooms.text008": "Always choose a room",

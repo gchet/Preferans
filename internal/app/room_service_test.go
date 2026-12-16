@@ -1,6 +1,8 @@
 package app
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"preferans/internal/p2p"
@@ -78,6 +80,46 @@ func TestOwnRoomServiceWorksOffline(t *testing.T) {
 		t.Fatalf("%+v %v", list, err)
 	}
 }
+
+// Ведущий комнат недоступен: справочник берётся из локальной копии каталога и помечается stale,
+// чтобы интерфейс показал сохранённый список, а не выдал его за живой.
+func TestRoomListFallsBackToLocalSnapshot(t *testing.T) {
+	a := New(t.TempDir())
+	defer a.Close()
+	if r, err := a.RoomDirectory("create", "", "Снимок"); err != nil || r.Room == nil {
+		t.Fatalf("создание комнаты: %+v %v", r, err)
+	}
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	a.mu.Lock()
+	a.rooms.url = dead.URL
+	a.mu.Unlock()
+	list, err := a.RoomDirectory("list", "", "")
+	if err != nil {
+		t.Fatalf("список должен прийти из локальной копии: %v", err)
+	}
+	if !list.Stale {
+		t.Fatal("список из локальной копии должен быть помечен stale")
+	}
+	if len(list.Rooms) != 1 || list.Rooms[0].Name != "Снимок" {
+		t.Fatalf("не тот список: %+v", list.Rooms)
+	}
+}
+
+// Без локальной копии подменять нечем: ошибка связи с ведущим должна остаться, а не превратиться в пустой список.
+func TestRoomListWithoutLocalSnapshotKeepsError(t *testing.T) {
+	a := New(t.TempDir())
+	defer a.Close()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	a.mu.Lock()
+	a.rooms.url = dead.URL
+	a.mu.Unlock()
+	if _, err := a.RoomDirectory("list", "", ""); err == nil {
+		t.Fatal("без локальной копии ошибка связи должна сохраняться")
+	}
+}
+
 // Настройки прежних версий с адресом HTTP-сервера не должны оставлять приложение на старом сервере.
 func TestLegacyRoomServerURLIsDropped(t *testing.T) {
 	dir := t.TempDir()

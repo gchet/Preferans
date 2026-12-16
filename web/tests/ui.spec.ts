@@ -1463,6 +1463,33 @@ test('connection settings offer the deep sleep option only on Android, on by def
   await android.locator('[data-settings-tab="connection"]').click();
   await expect(android.locator('[name="deep-sleep"]')).not.toBeChecked();
 });
+test('rooms: an unreachable host shows the saved list without live data, a live list shows members',async({page})=>{
+  let stale=true;
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='rooms-list'){
+      const room={id:'r1',name:'Север',creatorName:'Гена',members:stale?[]:[{id:'m1',name:'Лена',slot:1,online:true}]};
+      return route.fulfill({json:{data:{rooms:[room],stale}}});
+    }
+    if(q.action.startsWith('voice-'))return route.fulfill({json:{data:q.action==='voice-poll'?[]:null}});
+    const response=await route.fetch(),body=await response.json();
+    if(q.action==='status')Object.assign(body.data,{roomMode:true,connectionSetup:false,room:null,roomSelf:'me',roomOnline:true});
+    await route.fulfill({response,json:body});
+  });
+  await page.goto(url);
+  const table=page.locator('#room-table');
+  await expect(page.locator('#room-directory-error')).toContainText('сохранённый список');
+  await expect(table).toContainText('Север');
+  await expect(table).toContainText('нет данных');
+  await expect(table).not.toContainText('/4');
+  await expect(page.locator('#room-select option')).toHaveText(['Север']);
+  // ведущий снова доступен: живой список с участниками, без пометки
+  stale=false;
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect.poll(async()=>page.locator('#room-directory-error').textContent(),{timeout:15000}).toBe('');
+  await expect(table).toContainText('Лена');
+  await expect(table).toContainText('/4');
+});
 test('rooms: the room list shows the wait for the room host and can skip it',async({page})=>{
   let skipped=0,held=true,sec=20;
   await page.route('**/api',async route=>{

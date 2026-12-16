@@ -5,6 +5,7 @@ import "preferans/locales"
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"preferans/config"
 	"preferans/internal/game"
 	"os"
@@ -152,12 +153,38 @@ func (a *App) roomRequest(q rooms.Request) (rooms.Response, error) {
 func (a *App) RoomDirectory(op, id, name string) (rooms.Response, error) {
 	out, e := a.roomRequest(rooms.Request{Op: op, Room: id, Name: name})
 	var unavailable *roomUnavailableError
-	if errors.As(e, &unavailable) {
-		a.mu.Lock()
-		a.logRoomErrorLocked(e)
-		a.mu.Unlock()
+	if !errors.As(e, &unavailable) {
+		return out, e
 	}
+	// Ведущий комнат недоступен: справочник показываем из локальной копии каталога (она обновляется
+	// при каждом удачном обмене с ведущим, см. syncRooms). Создание, вход и опрос по-прежнему идут
+	// только на ведущего, поэтому подменяем лишь список и только когда в копии уже есть комнаты.
+	// Ответ помечается Stale, чтобы интерфейс показал «сохранённый список», а не выдал его за живой.
+	a.mu.Lock()
+	remote := a.rooms.url != ""
+	a.mu.Unlock()
+	if op == "list" && remote {
+		if local, le := a.localRoomList(); le == nil && len(local.Rooms) > 0 {
+			local.Stale = true
+			a.logEvery("rooms-stale", 30*time.Second, fmt.Sprintf(
+				"каталог комнат: ведущий недоступен, показан сохранённый список (%d комнат)", len(local.Rooms)))
+			return local, nil
+		}
+	}
+	a.mu.Lock()
+	a.logRoomErrorLocked(e)
+	a.mu.Unlock()
 	return out, e
+}
+
+// localRoomList читает справочник комнат из собственного сервиса этого устройства: там лежит копия
+// каталога, реплицированная с ведущего. Живого состояния (участники, стол) в копии нет — только
+// названия, создатели и история партий, поэтому список годится лишь для показа, без входа.
+func (a *App) localRoomList() (rooms.Response, error) {
+	a.mu.Lock()
+	secret := a.rooms.config.Secret
+	a.mu.Unlock()
+	return a.roomCall("", rooms.Request{Op: "list", Secret: secret})
 }
 func (a *App) EnterRoom(id string) error {
 	a.roomControl.Lock()

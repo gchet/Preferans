@@ -127,6 +127,7 @@ type App struct {
 	lobbyReady       bool           // под a.mu: лобби определило ведущего после запуска или смены сети
 	lobbyGatherSince time.Time      // под a.mu: с какого момента идёт сбор игроков (для предела ожидания)
 	lobbyUnsettledSince time.Time   // под a.mu: с какого момента часть живых игроков недоступна этому устройству
+	lobbyRefused        map[string]time.Time // под a.mu: когда по адресам из объявления кандидата пришёл отказ «connection refused» (порт закрыт)
 	lobbySkipWait    bool           // под a.mu: игрок прервал ожидание сбора и сервиса комнат; сбрасывается при смене комнаты
 	netKind          string         // под a.mu: тип сети, о котором сообщила оболочка (Android), для журнала
 	lobbyBlockedTill time.Time      // только горутина лобби: до этого момента объявления не публикуются (ntfy ответил 429)

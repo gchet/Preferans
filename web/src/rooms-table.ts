@@ -33,14 +33,17 @@ export function creatorHTML(room:Room,self:string):string{
 }
 
 /** Таблица комнат в духе админки: создатель, участники, история партий; действия — только над своими комнатами. */
-export function roomsTable(rooms:Room[],self:string,open:ReadonlySet<string>):string{
+export function roomsTable(rooms:Room[],self:string,open:ReadonlySet<string>,stale=false):string{
   if(!rooms.length)return `<p class="muted">${t('web.rooms.text009')}</p>`;
   const rows=rooms.map(room=>{
     const parties=partyList(room);
     const finished=parties.filter(p=>p.stage==='finished').length;
     const online=room.members.filter(m=>m.online).length;
-    const name=`<button type="button" class="rooms-pick" data-room-pick="${esc(room.id)}" title="${esc(t('web.rooms.pick'))}"><strong>${esc(room.name)}</strong></button><small class="muted">${online}/4${room.table?t('web.rooms.text010'):''}</small>`;
-    const members=room.members.length
+    // В сохранённом списке (ведущий недоступен) живых данных нет: число участников и состав не показываем.
+    const name=`<button type="button" class="rooms-pick" data-room-pick="${esc(room.id)}" title="${esc(t('web.rooms.pick'))}"><strong>${esc(room.name)}</strong></button>${stale?'':`<small class="muted">${online}/4${room.table?t('web.rooms.text010'):''}</small>`}`;
+    const members=stale
+      ?`<span class="muted">${t('web.rooms.stale_live')}</span>`
+      :room.members.length
       ?`<ul class="rooms-members">${room.members.map(m=>`<li class="${m.online?'':'muted'}"><strong>${esc(m.name)}</strong> <small>${t(m.online?'web.admin.online':'web.admin.offline')}</small></li>`).join('')}</ul>`
       :`<span class="muted">${t('web.admin.no_players')}</span>`;
     const history=parties.length

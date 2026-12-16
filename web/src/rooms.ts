@@ -9,6 +9,7 @@ type RPC=<T=unknown>(action:string,params?:Record<string,unknown>)=>Promise<T>;
 const esc=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 export class RoomUI {
   private rooms:Room[]=[];
+  private stale=false;
   private loading=false;
   private lastLoad=0;
   private rosterKey='';
@@ -71,12 +72,12 @@ export class RoomUI {
   async load(selected?:string){
     if(this.loading)return;this.loading=true;this.lastLoad=Date.now();
     try{
-      const out=await this.rpc<{rooms:Room[]}>('rooms-list');this.rooms=(out.rooms || []).map(r=>({...r,members:r.members || []}));
+      const out=await this.rpc<{rooms:Room[];stale?:boolean}>('rooms-list');this.rooms=(out.rooms || []).map(r=>({...r,members:r.members || []}));this.stale=!!out.stale;
       const select=document.querySelector<HTMLSelectElement>('#room-select');
-      if(select){const old=selected || select.value;select.innerHTML=this.rooms.length?this.rooms.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} · ${r.members.filter(m=>m.online).length}/4${r.table?t("web.rooms.text010"):''}</option>`).join(''):`<option value="">${t("web.rooms.text009")}</option>`;if(this.rooms.some(r=>r.id===old))select.value=old;}
+      if(select){const old=selected || select.value;select.innerHTML=this.rooms.length?this.rooms.map(r=>`<option value="${esc(r.id)}">${esc(r.name)}${this.stale?'':` · ${r.members.filter(m=>m.online).length}/4${r.table?t("web.rooms.text010"):''}`}</option>`).join(''):`<option value="">${t("web.rooms.text009")}</option>`;if(this.rooms.some(r=>r.id===old))select.value=old;}
       this.paintTable();
-      const error=document.querySelector('#room-directory-error');if(error)error.textContent='';
-    }catch(e){const error=document.querySelector('#room-directory-error');if(error)error.textContent=String(e);}
+      const error=document.querySelector('#room-directory-error');if(error){error.classList.toggle('muted',this.stale);error.textContent=this.stale?t('web.rooms.stale'):'';}
+    }catch(e){const error=document.querySelector('#room-directory-error');if(error){error.classList.remove('muted');error.textContent=String(e);}}
     finally{this.loading=false;}
   }
   // Список комнат: вход и создание комнат задержаны, пока лучший ведущий недоступен. Кнопка «Не ждать» работает и здесь,
@@ -93,9 +94,9 @@ export class RoomUI {
   private paintTable(){
     const box=document.querySelector<HTMLElement>('#room-table');if(!box)return;
     const self=this.status().roomSelf || '';
-    const key=JSON.stringify([this.rooms,self,[...this.openHistory]]);
+    const key=JSON.stringify([this.rooms,self,[...this.openHistory],this.stale]);
     if(key===this.tableKey&&box.childElementCount)return;
-    this.tableKey=key;box.innerHTML=roomsTable(this.rooms,self,this.openHistory);
+    this.tableKey=key;box.innerHTML=roomsTable(this.rooms,self,this.openHistory,this.stale);
   }
   async settings(selected:string){
     await this.load();const el=document.querySelector<HTMLSelectElement>('[name="default-room"]');if(!el)return;

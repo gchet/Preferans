@@ -268,6 +268,10 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 			for _, an := range anns {
 				if an.ID != self.ID && time.Now().Unix()-an.At < int64(lobbyBlocking()/time.Second)+1 {
 					if !a.syncRooms(ctx, node, an.Invite()) {
+						if a.lobbyPeerGone(an, node.LANPeers()) {
+							a.lobbyLog(fmt.Sprintf("лобби: кандидат %s не отвечает: порт из его объявления закрыт, маячков нет, нового объявления нет — приложение на нём закрыто, не ждём", shortID(an.ID)))
+							continue
+						}
 						unreachable = true
 					}
 				}
@@ -283,6 +287,10 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 		a.lobbyLog(fmt.Sprintf("лобби: ведущий комнат — %s (живых кандидатов: %d)", shortID(winner.ID), len(cands)))
 		synced := a.syncRooms(ctx, node, winner.Invite())
 		if !synced {
+			if a.lobbyPeerGone(winner, node.LANPeers()) {
+				a.lobbyLog(fmt.Sprintf("лобби: кандидат %s не отвечает: порт из его объявления закрыт, маячков нет, нового объявления нет — приложение на нём закрыто, не ждём", shortID(winner.ID)))
+				continue
+			}
 			fails := a.lobbyFail(winner.ID)
 			skipped = true
 			a.mu.Lock()
@@ -370,6 +378,7 @@ func (a *App) setLobbyUnsettled(v bool) {
 			a.lobbyUnsettledSince = time.Now()
 		} else {
 			a.lobbySkipWait = false // все живые игроки снова доступны: обычный порядок
+			a.lobbyUnsettledSince = time.Time{}
 		}
 	}
 	a.mu.Unlock()
@@ -517,6 +526,15 @@ func (a *App) syncRooms(ctx context.Context, node *p2p.Node, inv p2p.Invite) boo
 	raw, err := node.Request(ctx, inv, body)
 	if err != nil {
 		a.logEvery("sync-fail-"+inv.ID, 5*time.Minute, fmt.Sprintf("каталог комнат: нет связи с %s: %v", shortID(inv.ID), err))
+		if strings.Contains(err.Error(), "connection refused") {
+			// Устройство в сети есть, а порт из его объявления закрыт: приложение на нём закрыто или перезапущено.
+			a.mu.Lock()
+			if a.lobbyRefused == nil {
+				a.lobbyRefused = map[string]time.Time{}
+			}
+			a.lobbyRefused[inv.ID] = time.Now()
+			a.mu.Unlock()
+		}
 		return false
 	}
 	var out rooms.Response
@@ -530,6 +548,26 @@ func (a *App) syncRooms(ctx context.Context, node *p2p.Node, inv p2p.Invite) boo
 		return false
 	case n > 0:
 		a.p2pLog(fmt.Sprintf("каталог комнат: обновлено комнат %d (с %s)", n, shortID(inv.ID)))
+	}
+	return true
+}
+
+// lobbyPeerGone: кандидат, судя по наблюдаемому, больше не работает. Признаки вместе: по адресам из его последнего
+// объявления пришёл отказ «connection refused» (устройство в сети, порт закрыт), маячка соседа по локальной сети нет, а нового
+// объявления после отказа не было. Тогда создание комнат из-за него не задерживается: пока он не вернётся и не
+// объявится заново. В партии 14.12 планшет закрыли через 17 секунд после запуска, и его объявление 6 минут держало
+// ведущего в состоянии «часть игроков недоступна».
+func (a *App) lobbyPeerGone(an p2p.Announcement, lan []p2p.Announcement) bool {
+	a.mu.Lock()
+	at, refused := a.lobbyRefused[an.ID]
+	a.mu.Unlock()
+	if !refused || time.Since(at) > lobbyBlocking() || an.At >= at.Unix() {
+		return false
+	}
+	for _, p := range lan {
+		if p.ID == an.ID {
+			return false
+		}
 	}
 	return true
 }

@@ -130,7 +130,9 @@ type Response struct {
 	Signals        []Signal   `json:"signals"`
 	Cursor         uint64     `json:"cursor"`
 	Epoch          string     `json:"epoch"`
-	Error          string     `json:"error,omitempty"`
+	// Stale — список комнат взят из локальной копии каталога, потому что ведущий недоступен.
+	Stale bool   `json:"stale,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 type Server struct {
 	mu      sync.Mutex
