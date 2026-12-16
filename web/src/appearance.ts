@@ -10,6 +10,7 @@ export interface Appearance {
   debugPlay?: boolean;
   passPriceHint?: boolean;
   poolDots?: boolean;
+  shortPauseSec?: number;
   botBidRisk?: number;
 	playerCount?: number;
 	poolTarget?: number;

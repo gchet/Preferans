@@ -72,6 +72,7 @@ interface View {
   pausedBy?: number;
   pausedAt?: number;
   pauseSeconds?: number;
+  pauseUntil?: number;
 	debugBots?: string;
   talonShown?: boolean;
   canRevise?: boolean;
@@ -367,6 +368,22 @@ function talonThrown(v: View) { return v.players.length === 4 && v.talonShown; }
 function miniCard(c: number, classes = '', suffix = ''): string {
   return `<div class="mini-card ${(c >> 3) >= 2 ? 'red' : 'black'} ${classes}" role="img" aria-label="${esc(ranks[c % 8] + suits[c >> 3] + suffix)}"><span class="mini-face" aria-hidden="true"><b>${ranks[c % 8]}</b><span>${suits[c >> 3]}</span></span>${classes.includes('was-played') ? '<span class="played-mark" aria-hidden="true">✓</span>' : ''}</div>`;
 }
+// Seconds of the short pause button (0 — no button); every player sets their own.
+function shortPauseSeconds(): number {
+  const n = appearance.shortPauseSec;
+  return n === undefined || !Number.isFinite(n) ? 5 : Math.min(9, Math.max(0, Math.floor(n)));
+}
+function shortPauseFrom(d: FormData): number {
+  const n = Math.floor(Number(d.get("short-pause")));
+  return Number.isFinite(n) ? Math.min(9, Math.max(0, n)) : 5;
+}
+function shortPauseButton(v: View): string {
+  const sec = shortPauseSeconds();
+  if (!sec || ["lobby", "finished"].includes(v.stage)) return "";
+  if (v.manualPaused) return v.pausedBy === v.seat && v.pauseUntil ? `<button type="button" class="short-pause-button" data-action="resume-play" aria-pressed="true">${t("web.main.text195")}</button>` : "";
+  if (status.paused) return "";
+  return `<button type="button" class="short-pause-button" data-action="short-pause" title="${esc(t("web.table.short_pause_title", {p0: sec}))}">${t("web.table.short_pause", {p0: sec})}</button>`;
+}
 let lastTrickOpen = false;
 let lastTrickKey = '';
 function lastTrick(v: View): string {
@@ -650,7 +667,7 @@ function render() {
       return `<div class="trick-seat-${pos}" style="--trick-order:${n}">${card(p.card)}<small>${p.seat < 0 ? t("web.main.text171") : esc(v.players[p.seat].name)}</small></div>`;
     }).join("") || ""}</div>${v.stage === "round" || v.stage === "finished" ? roundSummary(v) : ""}</section>`}
  </div>${v.stage === "discard" && mine && talonThrown(v) ? `<section class="discard-tray-spacer" aria-hidden="true"></section>` : ""}${v.stage === "discard" && mine && !talonThrown(v) ? `<section class="discard-tray" aria-label="${t("web.main.text175")}"><span>${t("web.main.text176", {p0: selected.length})}</span>${selected.map(c => card(c, true)).join("")}</section>` : ""}<section data-seat="${v.seat}" class="hand-area ${actingSeat === v.seat ? "active-hand" : ""}"><div class="hand-label"><strong>${esc(v.players[v.seat].name)} ${v.players[v.seat].bot ? "" : tableVoiceIcon(v.seat, true)} <span class="own-taken" data-taken title="${t("web.main.text166")}">${v.taken?.[v.seat] || 0}</span> <small>${t("web.main.text185", {p10: esc(role(v, v.seat)), p11: v.dealer === v.seat ? t("web.main.text177") : ""})}</small></strong><span>${v.stage === "finished" ? t("web.main.text184") : v.stage === "round" ? t("web.main.text183") : mine && v.claim == null && v.stage === "play" && v.turn !== v.seat ? `${t("web.main.text182", {p0: esc(v.players[v.turn].name)})}` : mine ? t("web.main.text181") : v.stage === "lobby" ? t("web.main.text180") : `${t("web.main.text179", {p0: esc(v.players[v.actor]?.name || t("web.main.text178"))})}`}</span></div>${v.players.length === 4 && v.seat === v.dealer ? dealerHand : ""}<div class="hand" style="--count:${Math.max(hand.length, 1)}">${groupedCards(hand.filter(c => v.stage !== "discard" || talonThrown(v) || !selected.includes(c)), c => card(c, canSelect , canSelect && v.stage === "play" && !(v.legal || []).includes(c)))}</div><div class="action-area">${actionControls(v)}</div></section>`;
-  document.querySelector('.playing-field')?.insertAdjacentHTML('beforeend', lastTrick(v));
+  document.querySelector('.playing-field')?.insertAdjacentHTML('beforeend', lastTrick(v) + shortPauseButton(v));
   if(status.host && v.debugWaitingSeat!=null) {
     document.querySelector<HTMLElement>(`.bot-model-icon[data-bot-seat="${v.debugWaitingSeat}"]`)?.closest<HTMLElement>('.player')?.setAttribute('data-debug-waiting',String(v.debugWaitingSeat));
   }
@@ -838,6 +855,7 @@ async function autosaveSettings() {
             localOnly: d.has("local-only"),
             passPriceHint: d.has("pass-price-hint"),
             poolDots: d.has("pool-dots"),
+            shortPauseSec: shortPauseFrom(d),
             botBidRisk: bidRiskFrom(d),
             debug: d.has("debug-auction") || d.has("debug-play"),
             debugAuction: d.has("debug-auction"),
@@ -949,7 +967,7 @@ function showPanel(kind: string, historyView?: View, botSeat?: number) {
     if(status.roomMode && !status.roomLocal){$('#settings-connection').insertAdjacentHTML('afterbegin',`<label>${t("web.main.text070")}<select name="default-room"><option value="">${t("web.main.text071")}</option></select></label>`);void roomUI.settings(appearance.defaultRoom || '');}
     $("#settings-game").insertAdjacentHTML("afterbegin", `<section class="conventions"><div class="variant-tabs" role="tablist" aria-label="${t("web.main.text068")}"><button id="tab-leningrad" role="tab" aria-selected="true" aria-controls="leningrad-settings">${t("web.main.text069")}</button>${[t("web.main.text067"),t("web.main.text066"),t("web.main.text065")].map(name => `<button role="tab" aria-selected="false" disabled title="${t("web.main.text063")}">${name}<small>${t("web.main.text064")}</small></button>`).join("")}</div><div id="leningrad-settings" role="tabpanel" aria-labelledby="tab-leningrad">${rulesForm(v ? v.rules || defaultRules : appearance.tableRules || defaultRules, v?.target || Number(document.querySelector<HTMLInputElement>('#create-form [name="target"]')?.value || appearance.poolTarget || 30), !v || (status.host && v.stage==='lobby'))}</div></section>`);
     $("#tab-leningrad").setAttribute("type", "button");
-        $("#settings-play").innerHTML = `<label class="check"><input type="checkbox" name="local-only" ${appearance.localOnly?'checked':''}>${t('web.local.setting')}</label><label class="check"><input type="checkbox" name="pass-price-hint" ${appearance.passPriceHint !== false ? "checked" : ""}>${t("web.pass_price.setting")}</label><label class="check"><input type="checkbox" name="pool-dots" ${appearance.poolDots !== false ? "checked" : ""}>${t("web.settings.pool_dots")}</label><div class="settings-inline"><span>${t("web.settings.bot_bid_risk")}</span><input name="bot-bid-risk" type="number" min="0" max="1" step="0.01" value="${appearance.botBidRisk ?? 0.05}"></div><p class="muted">${t("web.settings.bot_bid_risk_help")}</p>${window.PreferansAndroid ? `<label class="check"><input type="checkbox" name="voice-restore" ${voice.restoreAfterUnlock ? "checked" : ""}>${t("web.voice.restore_after_unlock")}</label>` : ""}`;
+        $("#settings-play").innerHTML = `<label class="check"><input type="checkbox" name="local-only" ${appearance.localOnly?'checked':''}>${t('web.local.setting')}</label><label class="check"><input type="checkbox" name="pass-price-hint" ${appearance.passPriceHint !== false ? "checked" : ""}>${t("web.pass_price.setting")}</label><label class="check"><input type="checkbox" name="pool-dots" ${appearance.poolDots !== false ? "checked" : ""}>${t("web.settings.pool_dots")}</label><div class="settings-inline"><span>${t("web.settings.short_pause")}</span><input name="short-pause" type="number" min="0" max="9" step="1" value="${shortPauseSeconds()}"></div><p class="muted">${t("web.settings.short_pause_help")}</p><div class="settings-inline"><span>${t("web.settings.bot_bid_risk")}</span><input name="bot-bid-risk" type="number" min="0" max="1" step="0.01" value="${appearance.botBidRisk ?? 0.05}"></div><p class="muted">${t("web.settings.bot_bid_risk_help")}</p>${window.PreferansAndroid ? `<label class="check"><input type="checkbox" name="voice-restore" ${voice.restoreAfterUnlock ? "checked" : ""}>${t("web.voice.restore_after_unlock")}</label>` : ""}`;
     $("#settings-play").insertAdjacentHTML("beforeend",`<div class="debug-settings"><strong>${t("web.debug.setting")}:</strong><label class="check"><input type="checkbox" name="debug-auction" ${debugAuction() ? "checked" : ""}>${t("web.debug.auction")}</label><label class="check"><input type="checkbox" name="debug-play" ${debugPlay() ? "checked" : ""}>${t("web.debug.play")}</label></div>`);
     previewDeck();
     $("#panel-body").insertAdjacentHTML("beforeend", `<p class="about-line">${esc(t("web.about.line", {p0: appVersion}))}</p>`);
@@ -1222,6 +1240,7 @@ document.addEventListener("click", (e) => {
           action,
           cards: selected,
           name: playerName,
+          pauseSec: action === "short-pause" ? shortPauseSeconds() : undefined,
           contract: ["bid", "declare"].includes(action)
             ? v.contracts[idx]
             : undefined,
@@ -1298,6 +1317,7 @@ document.addEventListener("submit", (e) => {
           debugPlay: d.has("debug-play"),
           passPriceHint: d.has("pass-price-hint"),
           poolDots: d.has("pool-dots"),
+          shortPauseSec: shortPauseFrom(d),
           botBidRisk: bidRiskFrom(d),
           localOnly: d.has('local-only'),
           tableRules,

@@ -43,7 +43,7 @@ func Apply(s *State, c Command, deck []Card) (*State, error) {
 	return t, nil
 }
 func (s *State) apply(c Command, deck []Card) error {
-	if c.Action == "pause" || c.Action == "resume-play" {
+	if c.Action == "pause" || c.Action == "resume-play" || c.Action == "short-pause" {
 		if s.Stage == "lobby" || s.Stage == "finished" || s.Players[c.Seat].Bot {
 			return locales.Errorf("go.internal.game.engine.text004")
 		}
@@ -53,9 +53,16 @@ func (s *State) apply(c Command, deck []Card) error {
 		if c.Action == "resume-play" && !s.ManualPaused {
 			return locales.Errorf("go.internal.game.engine.text004")
 		}
-		s.ManualPaused = c.Action == "pause"
+		if c.Action == "short-pause" && (s.ManualPaused || c.PauseSec < 1 || c.PauseSec > 9) {
+			return locales.Errorf("go.internal.game.engine.text004")
+		}
+		s.ManualPaused = c.Action != "resume-play"
+		s.PauseUntil = 0
 		if s.ManualPaused {
 			s.PausedBy = c.Seat
+		}
+		if c.Action == "short-pause" {
+			s.PauseUntil = time.Now().Add(time.Duration(c.PauseSec) * time.Second).UnixMilli()
 		}
 		s.SetPaused(s.ManualPaused, time.Now().Unix())
 		return nil

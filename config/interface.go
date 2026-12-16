@@ -34,6 +34,7 @@ var Interface struct {
 	AnswerRetryMs              int     `json:"answerRetryMs"`
 	BotTickIntervalMs          int     `json:"botTickIntervalMs"`
 	NextTrickDelayMs           int     `json:"nextTrickDelayMs"`
+	BotTalonDelayMs            int     `json:"botTalonDelayMs"`
 }
 
 func init() {

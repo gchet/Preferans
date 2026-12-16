@@ -18,6 +18,7 @@ type View struct {
 	PausedBy         int          `json:"pausedBy"`
 	PausedAt         int64        `json:"pausedAt,omitempty"`
 	PauseSeconds     int64        `json:"pauseSeconds,omitempty"`
+	PauseUntil       int64        `json:"pauseUntil,omitempty"`
 	FinishedAt       int64        `json:"finishedAt,omitempty"`
 	StartedAt        int64        `json:"startedAt,omitempty"`
 	DebugBots        string       `json:"debugBots,omitempty"`
@@ -103,6 +104,7 @@ func (s *State) View(seat int) View {
 		v.MiserePlayed = append([]Card{}, s.MiserePlayed...)
 	}
 	v.PausedBy = s.PausedBy
+	v.PauseUntil = s.PauseUntil
 	v.ManualPaused, v.PausedAt, v.PauseSeconds, v.FinishedAt = s.ManualPaused, s.PausedAt, s.PauseSeconds, s.FinishedAt
 	// If the declarer has the opening lead, everyone sees only their own
 	// hand until that card is played. Open defence is revealed to all seats

@@ -655,7 +655,7 @@ func (a *App) heartbeat() {
 			changed = true
 		} else {
 			_ = l.send(Packet{Type: "heartbeat"})
-			if a.saved.State == nil && a.saved.Pending != nil && (!a.clientPaused || a.saved.Pending.Action == "pause" || a.saved.Pending.Action == "resume-play") {
+			if a.saved.State == nil && a.saved.Pending != nil && (!a.clientPaused || a.saved.Pending.Action == "pause" || a.saved.Pending.Action == "resume-play" || a.saved.Pending.Action == "short-pause") {
 				_ = l.send(Packet{Type: "command", Command: a.saved.Pending})
 			}
 		}

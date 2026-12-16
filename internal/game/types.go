@@ -116,6 +116,7 @@ type State struct {
 	PausedBy      int           `json:"pausedBy"`
 	PausedAt      int64         `json:"pausedAt,omitempty"`
 	PauseSeconds  int64         `json:"pauseSeconds,omitempty"`
+	PauseUntil    int64         `json:"pauseUntil,omitempty"` // unix ms: a short pause ends by itself then
 	FinishedAt    int64         `json:"finishedAt,omitempty"`
 	StartedAt     int64         `json:"startedAt,omitempty"`
 	DebugBots     string        `json:"debugBots,omitempty"`
@@ -184,6 +185,8 @@ type Command struct {
 	// Aim and Delta are used by the "teeth" action: whom the teeth are drawn on and how many are added (negative: removed).
 	Aim   *int `json:"aim,omitempty"`
 	Delta int  `json:"delta,omitempty"`
+	// PauseSec is used by "short-pause": the pause ends by itself after this many seconds (1..9).
+	PauseSec int `json:"pauseSec,omitempty"`
 }
 
 // MaxTeeth limits the teeth one player can keep on another one.

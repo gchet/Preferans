@@ -552,7 +552,7 @@ func (a *App) Leave() {
 }
 func (a *App) commandLocked(c game.Command) error {
 	a.syncPauseLocked()
-	pauseCommand := c.Action == "pause" || c.Action == "resume-play"
+	pauseCommand := c.Action == "pause" || c.Action == "resume-play" || c.Action == "short-pause"
 	if a.saved.State == nil {
 		l := a.peers[0]
 		if l == nil {
@@ -635,6 +635,8 @@ func (a *App) botLoop() {
 	defer tick.Stop()
 	var trickKey string
 	var trickSince time.Time
+	var talonKey string
+	var talonSince time.Time
 	for {
 		select {
 		case <-a.closed:
@@ -645,6 +647,13 @@ func (a *App) botLoop() {
 				a.broadcastLocked()
 			}
 			s := a.saved.State
+			// A short pause ends by itself: the player who started it resumes the game.
+			if s != nil && s.ManualPaused && s.PauseUntil > 0 && time.Now().UnixMilli() >= s.PauseUntil {
+				if e := a.commandLocked(game.Command{ID: game.ID(), Seat: s.PausedBy, Revision: s.Revision, Action: "resume-play"}); e != nil {
+					a.lastError = e.Error()
+				}
+				s = a.saved.State
+			}
 			if s != nil && s.Stage == "round" && s.FinishDue() && !a.pausedLocked() {
 				if e := a.commandLocked(game.Command{ID: game.ID(), Seat: 0, Revision: s.Revision, Action: "expire"}); e != nil {
 					a.lastError = e.Error()
@@ -673,7 +682,19 @@ func (a *App) botLoop() {
 			if s != nil && !a.pausedLocked() && s.Stage != "lobby" && s.Stage != "round" && s.Stage != "finished" && s.Stage != "trick" {
 				p := s.Actor()
 				if p >= 0 && s.Players[p].Bot {
-					a.botActionLocked(s, p)
+					// The winner of the auction picks up the talon in plain sight: the others get time to see it
+					// before the bot discards and declares (a six of spades may start the play at once).
+					wait := false
+					if s.Stage == "discard" {
+						if key := fmt.Sprintf("%s/%d", s.ID, s.Revision); key != talonKey {
+							talonKey = key
+							talonSince = time.Now()
+						}
+						wait = time.Since(talonSince) < time.Duration(config.Interface.BotTalonDelayMs)*time.Millisecond
+					}
+					if !wait {
+						a.botActionLocked(s, p)
+					}
 				}
 			}
 			a.mu.Unlock()
