@@ -58,3 +58,36 @@ func TestVPNAddressesAreNotLANAddresses(t *testing.T) {
 		t.Fatal("после исчезновения VPN адрес снова обычный")
 	}
 }
+
+// Адреса реальных сетей от оболочки Android нужны, когда ядро не видит интерфейсов, а маршрутом по умолчанию стал VPN
+// или маршрута нет: без них у устройства нет ни одного адреса локальной сети (тест 18.12: ни объявления, ни приглашения).
+func TestPhysicalAddressesFromShell(t *testing.T) {
+	t.Cleanup(func() { SetPhysicalAddrs(nil); SetVirtualAddrs(nil) })
+	if SetPhysicalAddrs(nil) || providedPhysicalIP() != nil {
+		t.Fatal("пустой набор — не изменение")
+	}
+	if !SetPhysicalAddrs([]string{"10.0.0.2", " 192.168.0.5 ", "203.0.113.7", "fe80::1", "мусор", "192.168.0.5"}) {
+		t.Fatal("набор изменился")
+	}
+	if got := PhysicalAddrs(); len(got) != 2 || got[0] != "10.0.0.2" || got[1] != "192.168.0.5" {
+		t.Fatalf("публичные, IPv6 и мусор не принимаются, повторы схлопываются: %v", got)
+	}
+	if SetPhysicalAddrs([]string{"192.168.0.5", "10.0.0.2"}) {
+		t.Fatal("тот же набор в другом порядке — не изменение")
+	}
+	if ip := providedPhysicalIP(); ip == nil || ip.String() != "192.168.0.5" {
+		t.Fatalf("лучший — 192.168/16: %v", ip)
+	}
+	if ip := physicalPrivateIP(); ip == nil || ip.String() != "192.168.0.5" {
+		t.Fatalf("physicalPrivateIP берёт адрес от оболочки: %v", ip)
+	}
+	// адрес, названный и туннелем VPN, реальной сетью не считается
+	SetVirtualAddrs([]string{"10.0.0.2"})
+	SetPhysicalAddrs([]string{"10.0.0.2", "192.168.0.5"})
+	if got := PhysicalAddrs(); len(got) != 1 || got[0] != "192.168.0.5" {
+		t.Fatalf("%v", got)
+	}
+	if !SetPhysicalAddrs(nil) || providedPhysicalIP() != nil {
+		t.Fatal("очистка набора — изменение")
+	}
+}

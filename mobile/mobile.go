@@ -55,6 +55,19 @@ var current *app.App
 var pendingKind string
 var pendingValidated bool
 var pendingVPN string
+var pendingPhysical string
+
+// SetPhysicalAddresses сообщает частные адреса реальных сетей устройства (Wi-Fi, Ethernet) через запятую: на Android ядро не
+// видит интерфейсов, а при VPN как сети по умолчанию или Wi-Fi без интернета адрес локальной сети иначе не узнать.
+func SetPhysicalAddresses(csv string) {
+	mu.Lock()
+	pendingPhysical = csv
+	a := current
+	mu.Unlock()
+	if a != nil {
+		a.SetPhysicalAddresses(csv)
+	}
+}
 
 // SetVPNAddresses сообщает адреса VPN-сетей устройства через запятую (NetGuard и др.): они исключаются из локальных
 // адресов для приглашений и объявлений. Пустая строка — VPN нет.
@@ -106,6 +119,9 @@ func Start(dataDir string) (string, error) {
 	}
 	if pendingVPN != "" {
 		a.SetVPNAddresses(pendingVPN)
+	}
+	if pendingPhysical != "" {
+		a.SetPhysicalAddresses(pendingPhysical)
 	}
 	return url, nil
 }

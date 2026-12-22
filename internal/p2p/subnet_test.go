@@ -46,3 +46,21 @@ func TestSubnetVerdict(t *testing.T) {
 		t.Fatalf("есть и общая подсеть: %q", v)
 	}
 }
+
+// Когда ядро не видит интерфейсов (Android), подсети устройства берутся из адресов, названных оболочкой.
+func TestMySubnetsFallBackToShellAddresses(t *testing.T) {
+	t.Cleanup(func() { SetPhysicalAddrs(nil) })
+	SetPhysicalAddrs([]string{"192.168.77.5"})
+	found := false
+	for _, n := range mySubnets() {
+		if n.Contains(net.ParseIP("192.168.77.200")) {
+			found = true
+		}
+	}
+	if !found {
+		t.Skip("на этой машине есть свои частные сети: запасной путь не нужен")
+	}
+	if v, _, theirs := SubnetVerdict([]string{"/ip4/192.168.77.9/udp/1/quic-v1"}); v != "same" || len(theirs) != 1 {
+		t.Fatalf("адрес из подсети оболочки: %q %v", v, theirs)
+	}
+}

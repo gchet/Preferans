@@ -214,7 +214,13 @@ func (a *App) Invite(seat int) (string, error) {
 	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	inv, e := node.Invite(ctx, 25*time.Second)
+	// Relay-адреса приглашения ждём до 25 с, но без них (нет интернета) при соседях по локальной сети хватит и адресов локальной сети:
+	// с ними приглашение готово почти сразу.
+	wait := 25 * time.Second
+	if relay, _ := node.AnnounceCounts(); relay == 0 && len(node.LANPeers()) > 0 {
+		wait = 5 * time.Second
+	}
+	inv, e := node.Invite(ctx, wait)
 	if e != nil {
 		a.mu.Lock()
 		a.logLocked(locales.Text("go.internal.app.connect.text015"), seat+1, e)

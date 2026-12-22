@@ -15,8 +15,10 @@ import android.provider.MediaStore
 import android.media.MediaScannerConnection
 import android.content.pm.ApplicationInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
@@ -451,6 +453,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         if (isFinishing) stopKeepAlive()
         networkCallback?.let { try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
+        allNetworksCallback?.let { try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         try { unregisterReceiver(screenOffReceiver) } catch (_: IllegalArgumentException) { }
         applyVoiceMode(false)
         microphoneRequest?.deny()
@@ -522,12 +525,24 @@ class MainActivity : Activity() {
     private fun reportVpnAddresses(cm: ConnectivityManager) {
         try {
             val ips = ArrayList<String>()
+            val physical = ArrayList<String>()
             for (n in cm.allNetworks) {
                 val caps = cm.getNetworkCapabilities(n) ?: continue
-                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    // Реальная сеть (Wi-Fi, Ethernet): её частные IPv4-адреса нужны ядру, когда маршрутом по умолчанию стал туннель VPN
+                    // или маршрута нет (Wi-Fi без интернета): перечислить интерфейсы само оно на Android не может.
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                        cm.getLinkProperties(n)?.linkAddresses?.forEach { la ->
+                            val a = la.address
+                            if (a is java.net.Inet4Address && a.isSiteLocalAddress) a.hostAddress?.let { physical.add(it) }
+                        }
+                    }
+                    continue
+                }
                 cm.getLinkProperties(n)?.linkAddresses?.forEach { la -> la.address.hostAddress?.substringBefore('%')?.let { ips.add(it) } }
             }
             Mobile.setVPNAddresses(ips.joinToString(","))
+            Mobile.setPhysicalAddresses(physical.joinToString(","))
         } catch (_: Exception) {}
     }
     // Тип основной сети (Wi-Fi, мобильная, ...) нужен только журналу: по нему видно, что телефон ушёл с домашней Wi-Fi.
@@ -545,6 +560,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
     }
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var allNetworksCallback: ConnectivityManager.NetworkCallback? = null
     private fun watchNetwork() {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -553,5 +569,13 @@ class MainActivity : Activity() {
             override fun onLost(network: Network) { reportVpnAddresses(cm); try { Mobile.setNetworkKind("none", false) } catch (_: Exception) {} }
         }
         try { cm.registerDefaultNetworkCallback(callback); networkCallback = callback } catch (_: Exception) {}
+        // Сеть по умолчанию — часто туннель VPN, и о смене Wi-Fi под ним обратный вызов выше молчит. Адреса реальных сетей нужны ядру
+        // для локальной сети без интернета, поэтому следим за всеми сетями.
+        val all = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { reportVpnAddresses(cm) }
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) { reportVpnAddresses(cm) }
+            override fun onLost(network: Network) { reportVpnAddresses(cm) }
+        }
+        try { cm.registerNetworkCallback(NetworkRequest.Builder().build(), all); allNetworksCallback = all } catch (_: Exception) {}
     }
 }

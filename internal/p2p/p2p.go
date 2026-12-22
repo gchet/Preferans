@@ -781,14 +781,16 @@ func outboundIP() net.IP {
 	outboundAt, outboundAddr = time.Now(), nil
 	c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 9})
 	if err != nil {
-		return nil
+		// Нет маршрута по умолчанию (Wi-Fi без интернета): локальная сеть всё равно есть, если оболочка назвала её адрес.
+		outboundAddr = providedPhysicalIP()
+		return outboundAddr
 	}
 	defer c.Close()
 	if u, ok := c.LocalAddr().(*net.UDPAddr); ok && u.IP.To4() != nil && !u.IP.IsUnspecified() && !u.IP.IsLoopback() {
 		outboundAddr = u.IP.To4()
 	}
-	if isExtraVirtual(outboundAddr) {
-		// Маршрут по умолчанию — туннель VPN (NetGuard и т.п.): настоящей локальной сетью считаем Wi-Fi.
+	if outboundAddr == nil || isExtraVirtual(outboundAddr) {
+		// Маршрута нет или он — туннель VPN (NetGuard и т.п.): настоящей локальной сетью считаем Wi-Fi.
 		outboundAddr = physicalPrivateIP()
 	}
 	return outboundAddr

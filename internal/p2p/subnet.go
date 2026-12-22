@@ -20,10 +20,10 @@ import (
 func mySubnets() []*net.IPNet {
 	virtual := virtualInterfaceIPs()
 	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil
-	}
 	var out []*net.IPNet
+	if err != nil {
+		addrs = nil
+	}
 	for _, a := range addrs {
 		ipn, ok := a.(*net.IPNet)
 		if !ok {
@@ -34,6 +34,15 @@ func mySubnets() []*net.IPNet {
 			continue
 		}
 		out = append(out, &net.IPNet{IP: ip.Mask(ipn.Mask), Mask: ipn.Mask})
+	}
+	if len(out) == 0 {
+		// Интерфейсов ядро не видит (Android): подсети по адресам, названным оболочкой, маска /24 (как у домашних сетей).
+		if m := extraPhysical.Load(); m != nil {
+			for _, ip := range *m {
+				mask := net.CIDRMask(24, 32)
+				out = append(out, &net.IPNet{IP: ip.Mask(mask), Mask: mask})
+			}
+		}
 	}
 	return out
 }

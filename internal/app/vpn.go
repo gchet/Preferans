@@ -28,6 +28,26 @@ func (a *App) SetVPNAddresses(csv string) {
 	a.p2pLog(fmt.Sprintf("сеть: адреса VPN исключены из локальных адресов устройства: %s", list))
 }
 
+// SetPhysicalAddresses принимает от оболочки Android частные адреса реальных сетей (Wi-Fi, Ethernet) через запятую. Они нужны,
+// когда маршрутом по умолчанию стал туннель VPN или маршрута нет вовсе (Wi-Fi без интернета): иначе у устройства нет ни одного
+// адреса локальной сети, и соседи не могут ни найти его, ни принять от него приглашение.
+func (a *App) SetPhysicalAddresses(csv string) {
+	var ips []string
+	for _, s := range strings.Split(csv, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			ips = append(ips, s)
+		}
+	}
+	if !p2p.SetPhysicalAddrs(ips) {
+		return
+	}
+	list := "нет"
+	if cur := p2p.PhysicalAddrs(); len(cur) > 0 {
+		list = maskAddrs(cur)
+	}
+	a.p2pLog(fmt.Sprintf("сеть: частные адреса реальных сетей устройства (Wi-Fi, Ethernet): %s", list))
+}
+
 // maskAddrs сокращает IPv4-адреса до подсети /24 («10.28.93.x»): точные адреса в журнале не нужны.
 func maskAddrs(ips []string) string {
 	seen := map[string]bool{}
