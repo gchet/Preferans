@@ -110,6 +110,13 @@ func (a *App) DealReview(id string) (*DealReview, error) {
 func (a *App) DealReviewAt(id string, seat int) (*DealReview, error) {
 	rec, err := a.loadDealRecord(id)
 	if err != nil {
+		// A deal opened from the shared service list may not exist locally yet.
+		// Fetch its key and import it through the normal encrypted path first.
+		if _, importErr := a.DealRemoteImport(id); importErr == nil {
+			rec, err = a.loadDealRecord(id)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	review := &DealReview{FinalStage: rec.FinalStage, Ledger: rec.Ledger}

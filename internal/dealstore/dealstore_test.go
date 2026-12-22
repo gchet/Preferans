@@ -2,6 +2,7 @@ package dealstore
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -62,6 +63,109 @@ func TestDealStoreLifecycle(t *testing.T) {
 	}
 	if w := request(t, s, http.MethodDelete, "/v1/deals/"+id, token, nil); w.Code != http.StatusNoContent {
 		t.Fatalf("repeated delete: %d", w.Code)
+	}
+}
+
+func TestDealStoreSharedListAndKey(t *testing.T) {
+	dir := t.TempDir()
+	const admin = "admin-token"
+	s, err := New(dir, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anya := createToken(t, s, admin, "Аня")
+	boris := createToken(t, s, admin, "Борис")
+	const id = "shared-deal-1234"
+	key := bytes.Repeat([]byte{7}, 32)
+	meta, err := json.Marshal(DealInfo{
+		ID:        "ignored",
+		Table:     "table-1",
+		TableName: "Host",
+		Round:     2,
+		Names:     []string{"Аня", "Боб", "Вика"},
+		CreatedAt: 1700000000000,
+		Complete:  true,
+		Events:    5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := func(token, dealID string, metaJSON, keyBytes []byte, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/deals/"+dealID, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		if metaJSON != nil {
+			req.Header.Set(dealMetaHeader, base64.RawURLEncoding.EncodeToString(metaJSON))
+		}
+		if keyBytes != nil {
+			req.Header.Set(dealKeyHeader, base64.RawURLEncoding.EncodeToString(keyBytes))
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := upload(anya.Token, id, meta, key, []byte("ciphertext")); w.Code != http.StatusNoContent {
+		t.Fatalf("upload with metadata: %d %s", w.Code, w.Body.String())
+	}
+	if w := upload(anya.Token, "old-deal-1234", nil, nil, []byte("legacy")); w.Code != http.StatusNoContent {
+		t.Fatalf("legacy upload: %d %s", w.Code, w.Body.String())
+	}
+	if w := upload(anya.Token, "bad-deal-1234", meta, nil, []byte("ciphertext")); w.Code != http.StatusBadRequest {
+		t.Fatalf("upload with metadata but no key: %d", w.Code)
+	}
+	if w := upload(anya.Token, "bad-deal-1234", meta, key[:16], []byte("ciphertext")); w.Code != http.StatusBadRequest {
+		t.Fatalf("upload with short key: %d", w.Code)
+	}
+
+	w := request(t, s, http.MethodGet, "/v1/deals", boris.Token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("shared list: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), `"key"`) || strings.Contains(w.Body.String(), base64.RawURLEncoding.EncodeToString(key)) {
+		t.Fatalf("shared list leaked the deal key: %s", w.Body.String())
+	}
+	var listed struct {
+		Deals []DealInfo `json:"deals"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Deals) != 1 {
+		t.Fatalf("shared list entries: %+v", listed.Deals)
+	}
+	got := listed.Deals[0]
+	if got.ID != id || got.Table != "table-1" || got.TableName != "Host" || got.Round != 2 || len(got.Names) != 3 || !got.Complete || got.Events != 5 {
+		t.Fatalf("shared list deal: %+v", got)
+	}
+	if w := request(t, s, http.MethodPost, "/v1/deals", boris.Token, []byte("{}")); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /v1/deals: %d", w.Code)
+	}
+	w = request(t, s, http.MethodGet, "/v1/deals/"+id+"/key", boris.Token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("deal key: %d %s", w.Code, w.Body.String())
+	}
+	var keyResp struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &keyResp); err != nil || keyResp.Key != base64.RawURLEncoding.EncodeToString(key) {
+		t.Fatalf("deal key response: %+v %v", keyResp, err)
+	}
+	if w := request(t, s, http.MethodGet, "/v1/deals/old-deal-1234/key", boris.Token, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("legacy deal key: %d", w.Code)
+	}
+	if w := request(t, s, http.MethodGet, "/v1/deals/"+id+"/key", "", nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous deal key: %d", w.Code)
+	}
+
+	if w := request(t, s, http.MethodDelete, "/v1/deals/"+id, boris.Token, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("delete shared deal: %d", w.Code)
+	}
+	w = request(t, s, http.MethodGet, "/v1/deals", boris.Token, nil)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), id) {
+		t.Fatalf("deleted deal still listed: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(t, s, http.MethodGet, "/v1/deals/"+id+"/key", boris.Token, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("deleted deal key: %d", w.Code)
 	}
 }
 

@@ -24,6 +24,8 @@ const (
 	dealCodePrefix = "PREFD1"
 	dealAAD        = "Preferans-deal-v1"
 	dealMaxBody    = 2 << 20
+	dealMetaHeader = "X-Preferans-Deal-Meta"
+	dealKeyHeader  = "X-Preferans-Deal-Key"
 )
 
 var dealIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{8,64}$`)
@@ -269,12 +271,18 @@ func (a *App) DealPublish(id string) (*DealPublishResult, error) {
 	if len(encrypted) > dealMaxBody {
 		return nil, dealError("go.internal.app.deals.text012")
 	}
+	metaJSON, err := json.Marshal(dealInfo(&rec))
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequest(http.MethodPost, dealEndpoint(base, id), bytes.NewReader(encrypted))
 	if err != nil {
 		return nil, dealError("go.internal.app.deals.text004")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set(dealMetaHeader, base64.RawURLEncoding.EncodeToString(metaJSON))
+	req.Header.Set(dealKeyHeader, base64.RawURLEncoding.EncodeToString(key))
 	resp, err := dealHTTPClient().Do(req)
 	if err != nil {
 		return nil, dealError("go.internal.app.deals.text005", err)
@@ -354,6 +362,106 @@ func (a *App) DealImport(code string) (*DealInfo, error) {
 	info := a.dealInfoLocked(&rec)
 	a.mu.Unlock()
 	return &info, nil
+}
+
+// DealRemoteList returns metadata of all deals published to the configured
+// service. Any active token sees the same shared list; no local code is
+// required. Deals are marked Remote so the UI can avoid offering publish and
+// delete actions for another user's copy.
+func (a *App) DealRemoteList() ([]DealInfo, error) {
+	a.mu.Lock()
+	configured := strings.TrimSpace(a.appearance.DealServiceURL) != "" && (a.dealToken != "" || a.dealSealed != "")
+	var base, token string
+	var err error
+	if configured {
+		base, err = a.dealServiceLocked()
+		if err == nil {
+			token, err = a.dealTokenLocked()
+		}
+	}
+	a.mu.Unlock()
+	if !configured {
+		return []DealInfo{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodGet, base+"/v1/deals", nil)
+	if err != nil {
+		return nil, dealError("go.internal.app.deals.text004")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := dealHTTPClient().Do(req)
+	if err != nil {
+		return nil, dealError("go.internal.app.deals.text005", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		// A service build without the shared list endpoint still works for
+		// publishing and loading by code; treat it as an empty shared list.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return []DealInfo{}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return nil, dealHTTPError(resp)
+	}
+	var payload struct {
+		Deals []DealInfo `json:"deals"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&payload); err != nil {
+		return nil, dealError("go.internal.app.deals.text013")
+	}
+	for i := range payload.Deals {
+		payload.Deals[i].Remote = true
+		payload.Deals[i].Code = ""
+	}
+	return payload.Deals, nil
+}
+
+// DealRemoteImport downloads the key for a published deal and imports the
+// encrypted deal through the normal PREFD1 path. It lets any active token open
+// a shared deal from the remote list without asking the publisher for a code.
+func (a *App) DealRemoteImport(id string) (*DealInfo, error) {
+	id = strings.TrimSpace(id)
+	if !dealIDPattern.MatchString(id) {
+		return nil, dealError("go.internal.app.deals.text002")
+	}
+	a.mu.Lock()
+	base, err := a.dealServiceLocked()
+	var token string
+	if err == nil {
+		token, err = a.dealTokenLocked()
+	}
+	a.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodGet, dealEndpoint(base, id)+"/key", nil)
+	if err != nil {
+		return nil, dealError("go.internal.app.deals.text004")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := dealHTTPClient().Do(req)
+	if err != nil {
+		return nil, dealError("go.internal.app.deals.text005", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return nil, dealHTTPError(resp)
+	}
+	var payload struct {
+		Key string `json:"key"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&payload); err != nil {
+		return nil, dealError("go.internal.app.deals.text013")
+	}
+	key, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(payload.Key))
+	if err != nil || len(key) != 32 {
+		return nil, dealError("go.internal.app.deals.text013")
+	}
+	return a.DealImport(formatDealCode(id, key))
 }
 
 // maybeAutoUploadLocked starts a background upload after a finished deal has

@@ -114,6 +114,8 @@ func (a *App) RPC(r Request) (any, error) {
 		return a.DealSave()
 	case "deal-list":
 		return a.DealList()
+	case "deal-remote-list":
+		return a.DealRemoteList()
 	case "deal-get":
 		return a.DealGet(r.ID)
 	case "deal-delete":

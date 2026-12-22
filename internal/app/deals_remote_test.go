@@ -213,11 +213,52 @@ func TestDealPublishImportWithPersonalToken(t *testing.T) {
 	if err != nil || info.ID != id {
 		t.Fatalf("import with personal token: %+v %v", info, err)
 	}
+
+	// Another user's personal token sees the shared published deal in the
+	// service list and can open it without a PREFD1 code.
+	boris, err := dealstore.NewTokenStore(storeDir).Create("Борис")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(t.TempDir())
+	defer c.Close()
+	c.SetSecretCipher(testAICipher{})
+	setDealAppearance(t, c, func(p *Appearance) { p.DealServiceURL = ts.URL })
+	if err := c.SaveDealToken(boris.Token); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := c.DealRemoteList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shared) != 1 {
+		t.Fatalf("shared deals: %+v", shared)
+	}
+	if shared[0].ID != id || !shared[0].Remote || shared[0].Code != "" || shared[0].TableName != "Host" || len(shared[0].Names) != 3 || !shared[0].Complete || shared[0].Events == 0 {
+		t.Fatalf("shared deal metadata: %+v", shared[0])
+	}
+	if list, err := c.DealList(); err != nil || len(list) != 0 {
+		t.Fatalf("remote deal appeared locally before opening: %+v %v", list, err)
+	}
+	review, err := c.DealReview(id)
+	if err != nil || review.Deal.ID != id || len(review.Steps) < 2 {
+		t.Fatalf("review of remote deal: %+v %v", review, err)
+	}
+	if list, err := c.DealList(); err != nil || len(list) != 1 || list[0].ID != id {
+		t.Fatalf("remote deal not stored locally: %+v %v", list, err)
+	}
+
 	if _, err := dealstore.NewTokenStore(storeDir).Revoke(personal.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.DealPublish(id); err == nil {
 		t.Fatal("publish with a revoked personal token succeeded")
+	}
+	if _, err := a.DealRemoteList(); err == nil {
+		t.Fatal("shared list with a revoked token succeeded")
+	}
+	if shared, err := c.DealRemoteList(); err != nil || len(shared) != 1 || shared[0].ID != id {
+		t.Fatalf("active token lost the shared deal: %+v %v", shared, err)
 	}
 }
 

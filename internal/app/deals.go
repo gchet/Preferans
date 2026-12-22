@@ -28,6 +28,7 @@ type DealInfo struct {
 	Complete   bool     `json:"complete"`
 	Events     int      `json:"events"`
 	Code       string   `json:"code,omitempty"`
+	Remote     bool     `json:"remote,omitempty"`
 }
 
 // dealTableName returns the human name of the table a deal was played at:

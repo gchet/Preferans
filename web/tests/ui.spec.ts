@@ -1937,7 +1937,13 @@ test('deal review holds a completed trick for two seconds and Back returns the c
   await page.locator('[data-deal-pool=""]').click();
   await page.locator('[data-deal-review="deal-trick"]').click();
   const rail=page.locator('#rail-review');
-  const controlBox = async (selector: string) => (await rail.locator(selector).boundingBox())!;
+  const controlBox = async (selector: string) => {
+    const control=rail.locator(selector);
+    await expect(control).toBeVisible();
+    const box=await control.boundingBox();
+    expect(box).not.toBeNull();
+    return box!;
+  };
   const startPrev = await controlBox('[data-deal-step="-1"]');
   const startNext = await controlBox('[data-deal-step="1"]');
   const expectSameBox = (actual: {x: number; y: number; width: number; height: number}, expected: {x: number; y: number; width: number; height: number}) => {
@@ -2098,6 +2104,37 @@ test('deal review asks for the main player, keeps that seat at the bottom and sw
   await expect(page.locator('.player-cards[data-deal-seat="2"]')).toHaveCount(0);
   await expect(page.locator('body')).toHaveClass(/at-table/);
   await expect(reviewRail.locator('.rail-control')).toHaveCount(3);
+});
+
+test('deal review shows shared service deals without local publish or delete actions', async ({page}) => {
+  let failRemote=false;
+  const local={id:'local-deal-1',table:'local-table',tableName:'Дом',round:2,names:['Гена','Бот 1','Бот 2'],createdAt:1700000000000,finishedAt:1700000100000,complete:true,events:4};
+  const remote={id:'remote-deal-1',table:'remote-table',tableName:'Дача',round:1,names:['Аня','Боб','Вика'],createdAt:1700000200000,finishedAt:1700000300000,complete:true,events:7,remote:true};
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list')return route.fulfill({json:{data:[local]}});
+    if(q.action==='deal-remote-list'){
+      return failRemote ? route.fulfill({json:{error:'service down'}}) : route.fulfill({json:{data:[remote]}});
+    }
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.locator('.app-rail').getByRole('tab',{name:'Разбор',exact:true}).click();
+  await expect(page.locator('.pool-item')).toHaveCount(2);
+  await page.locator('.pool-item').filter({hasText:'Стол Дача'}).click();
+  const sharedItem=page.locator('.deal-review-item').filter({hasText:'Аня · Боб · Вика'});
+  await expect(sharedItem).toHaveCount(1);
+  await expect(sharedItem.locator('.deal-remote-badge')).toHaveText('Общая');
+  await expect(sharedItem.locator('[data-deal-review="remote-deal-1"]')).toBeVisible();
+  await expect(sharedItem.locator('[data-deal-publish]')).toHaveCount(0);
+  await expect(sharedItem.locator('[data-deal-delete]')).toHaveCount(0);
+  await page.locator('[data-deal-pool-back]').click();
+  await expect(page.locator('.pool-item')).toHaveCount(2);
+  failRemote=true;
+  await page.getByRole('button',{name:'Обновить',exact:true}).click();
+  await expect(page.locator('.deal-remote-error')).toContainText('service down');
+  await expect(page.locator('.pool-item')).toHaveCount(1);
+  await expect(page.locator('.pool-item')).toContainText('Стол Дом');
 });
 
 test('deal review list shows a loading error, retries and shows the empty list', async ({page}) => {

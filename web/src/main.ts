@@ -161,6 +161,7 @@ interface DealInfo {
   complete: boolean;
   events: number;
   code?: string;
+  remote?: boolean;
 }
 interface DealSearch {
   samples?: number;
@@ -275,6 +276,7 @@ let appTab: "game" | "review" = "game";
 let dealList: DealInfo[] | null = null;
 let dealListLoading = false;
 let dealListError = "";
+let dealRemoteError = "";
 let dealPool: string | null = null;
 const safeJoin = (value: string[] | null | undefined, separator = "\n") =>
   (value || []).join(separator);
@@ -1190,7 +1192,11 @@ function dealPoolWhen(pool: DealPool): string {
 }
 function dealReviewItemHTML(d: DealInfo): string {
   const code = d.code ? `<div class="deal-code"><code>${esc(d.code)}</code><button type="button" data-deal-copy-code="${esc(d.code)}">${t("web.deals.copy_code")}</button></div>` : "";
-  return `<article class="deal-item deal-review-item"><div class="deal-info"><strong>${esc((d.names || []).join(" · "))}</strong><small>${esc(dealInfoMeta(d))}</small>${code}</div><div class="deal-actions"><button type="button" data-deal-review="${esc(d.id)}">${t("web.deals.review")}</button><button type="button" data-deal-publish="${esc(d.id)}">${t("web.deals.publish")}</button><button type="button" data-deal-delete="${esc(d.id)}">${t("web.deals.delete")}</button></div></article>`;
+  const badge = d.remote ? `<span class="deal-remote-badge">${t("web.deals.remote_badge")}</span>` : "";
+  const actions = d.remote
+    ? `<button type="button" data-deal-review="${esc(d.id)}">${t("web.deals.review")}</button>`
+    : `<button type="button" data-deal-review="${esc(d.id)}">${t("web.deals.review")}</button><button type="button" data-deal-publish="${esc(d.id)}">${t("web.deals.publish")}</button><button type="button" data-deal-delete="${esc(d.id)}">${t("web.deals.delete")}</button>`;
+  return `<article class="deal-item deal-review-item"><div class="deal-info"><strong>${esc((d.names || []).join(" · "))} ${badge}</strong><small>${esc(dealInfoMeta(d))}</small>${code}</div><div class="deal-actions">${actions}</div></article>`;
 }
 function renderReviewPicker() {
   reviewLastPaint = null;
@@ -1226,7 +1232,8 @@ function renderReviewPicker() {
     }
   }
   const heading = dealPool === null ? t("web.deals.pools_title") : t("web.deals.deals_title");
-  app.innerHTML = `<section class="review-home"><div class="review-top"><div><p class="eyebrow">${t("web.deals.review")}</p><h1>${heading}</h1><p class="muted">${t("web.deals.pools_help")}</p></div><div class="toolbar"><button type="button" data-deal-list-refresh ${dealListLoading ? "disabled" : ""}>${t("web.deals.refresh")}</button></div></div>${body}</section>`;
+  const remoteError = dealRemoteError ? `<p class="muted deal-remote-error">${t("web.deals.remote_error", {p0: esc(dealRemoteError)})}</p>` : "";
+  app.innerHTML = `<section class="review-home"><div class="review-top"><div><p class="eyebrow">${t("web.deals.review")}</p><h1>${heading}</h1><p class="muted">${t("web.deals.pools_help")}</p></div><div class="toolbar"><button type="button" data-deal-list-refresh ${dealListLoading ? "disabled" : ""}>${t("web.deals.refresh")}</button></div></div>${remoteError}${body}</section>`;
   updateRail();
 }
 function renderReviewSeatPicker() {
@@ -1254,11 +1261,38 @@ async function loadReviewDeals() {
   if (dealListLoading) return;
   dealListLoading = true;
   dealListError = "";
+  dealRemoteError = "";
   if (appTab === "review" && !dealReview) renderReviewPicker();
   try {
-    dealList = await rpc<DealInfo[]>("deal-list");
-  } catch (e) {
-    dealListError = e instanceof Error ? e.message : String(e);
+    type Settled<T> = { ok: true; value: T } | { ok: false; reason: unknown };
+    const settle = <T>(promise: Promise<T>): Promise<Settled<T>> =>
+      promise.then((value) => ({ ok: true, value }), (reason) => ({ ok: false, reason }));
+    // Start both requests together, but show local deals as soon as they are
+    // ready so an unreachable shared service never hides them for the timeout.
+    const localPromise = settle(rpc<DealInfo[]>("deal-list"));
+    const remotePromise = settle(rpc<DealInfo[]>("deal-remote-list"));
+    const localResult = await localPromise;
+    let local: DealInfo[] = [];
+    if (localResult.ok) {
+      local = localResult.value || [];
+      dealList = local;
+      if (dealPool === null && appTab === "review" && !dealReview) renderReviewPicker();
+    } else {
+      const reason = localResult.reason;
+      dealListError = reason instanceof Error ? reason.message : String(reason);
+    }
+    const remoteResult = await remotePromise;
+    if (!remoteResult.ok) {
+      const reason = remoteResult.reason;
+      dealRemoteError = reason instanceof Error ? reason.message : String(reason);
+    }
+    if (localResult.ok) {
+      const localIDs = new Set(local.map((d) => d.id));
+      const remote = remoteResult.ok
+        ? (remoteResult.value || []).filter((d) => !localIDs.has(d.id))
+        : [];
+      dealList = [...local, ...remote];
+    }
   } finally {
     dealListLoading = false;
     if (appTab === "review" && !dealReview) renderReviewPicker();
