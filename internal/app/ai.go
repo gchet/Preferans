@@ -460,13 +460,17 @@ func (a *App) localBotLocked(s *game.State, seat int, reason string) {
 	if reason != "" {
 		a.logLocked("%s", locales.Format("go.ai.fallback", s.Players[seat].Name, reason))
 	}
+	source := game.SourceLocalBot
+	if reason != "" {
+		source = game.SourceForcedFallback
+	}
 	if (s.Stage == "play" && (s.Claim != nil || len(s.View(seat).Legal) > 1)) || s.Stage == "auction" || s.Stage == "discard" || s.Stage == "defend" {
-		a.startLocalSearchLocked(s, seat)
+		a.startLocalSearchLocked(s, seat, source)
 		return
 	}
 	c := game.BotCommand(s.View(seat))
 	if c.Action != "" {
-		if err := a.commandLocked(c); err != nil {
+		if err := a.commandFromLocked(c, commandOrigin{Source: source}); err != nil {
 			a.lastError = err.Error()
 		}
 	}
@@ -530,11 +534,11 @@ func (a *App) chooseAI(ctx context.Context, r *aiRequest, s *game.State, m ai.Mo
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
+	why := result.Why
+	if key != "" {
+		why = strings.ReplaceAll(why, key, "[redacted]")
+	}
 	if a.logFile != nil && !a.appearance.LogDisabled {
-		why := result.Why
-		if key != "" {
-			why = strings.ReplaceAll(why, key, "[redacted]")
-		}
 		trace := map[string]any{"ai": m.Alias, "phase": s.Stage, "situation": situation, "command": command, "why": why, "elapsedMs": time.Since(started).Milliseconds(), "promptTokens": result.PromptTokens, "completionTokens": result.CompletionTokens, "attempts": result.Attempts}
 		if err != nil {
 			trace["error"] = err.Error()
@@ -553,7 +557,8 @@ func (a *App) chooseAI(ctx context.Context, r *aiRequest, s *game.State, m ai.Mo
 		a.localBotLocked(current, r.seat, err.Error())
 		return
 	}
-	if err = a.commandLocked(command); err != nil {
+	origin := commandOrigin{Source: game.SourceAIModel, Model: m.Alias, Why: why}
+	if err = a.commandFromLocked(command, origin); err != nil {
 		a.localBotLocked(current, r.seat, "engine-rejected")
 		return
 	}

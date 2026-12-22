@@ -60,6 +60,8 @@ func main() {
 		err = runAudit(os.Args[2:])
 	case "report":
 		err = runReport(os.Args[2:])
+	case "deals":
+		err = runDeals(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -86,6 +88,7 @@ commands:
   gen      solve random deals exactly and write the dataset of a hand evaluator
   audit    find ace-and-one-small-card decisions and compare the bot with a much larger search
   table    print reference tables of deal results (all-pass deals and the ways out of them)
+  deals    list, export, label or evaluate stored deal recordings
   report   print the table of all recorded runs
 
 eval flags: -players -deals -first -workers -x -y -name -dir

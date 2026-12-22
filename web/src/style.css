@@ -1676,6 +1676,39 @@ body.at-table .playing-field .speech {
 .settings-inline input { width: 14ch; min-height: 0; height: 1.6em; padding: 0 6px; margin: 0; box-sizing: border-box; text-align: center; }
 #settings-form > [hidden] { display: none; }
 #settings-form > .primary { margin-top: 12px; }
+.deal-list { margin-top: 8px; }
+.deal-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.deal-item > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.deal-item strong { overflow-wrap: anywhere; }
+.deal-item small { color: var(--muted); }
+.deal-item button { flex: 0 0 auto; }
+.deal-info { flex: 1 1 auto; }
+.deal-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.deal-actions button { font-size: 12px; padding: 6px 9px; }
+.deal-code { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.deal-code code { overflow-wrap: anywhere; color: var(--accent); font-size: 12px; }
+.deal-code button { font-size: 12px; padding: 4px 8px; }
+.deal-code-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.deal-code-box code { overflow-wrap: anywhere; color: var(--accent); }
+.deal-review-nav { align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.deal-position { font-weight: 700; color: var(--accent); }
+.deal-hands { display: grid; gap: 10px; margin-top: 10px; }
+.deal-hand { padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.deal-hand-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.deal-hand-head small { color: var(--muted); }
+.deal-cards { display: flex; flex-wrap: wrap; gap: 2px; }
+.deal-trick { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin: 6px 0 12px; }
+.deal-trick > div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.deal-score { width: 100%; margin: 8px 0 12px; }
+.deal-decision { margin: 10px 0; padding: 6px 0 6px 10px; border-left: 3px solid var(--accent); }
+.deal-decision h4 { margin: 0 0 4px; }
+.deal-hint { margin: 10px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.deal-hint-same { color: #7fd89a; }
+.deal-hint-diff { color: #f0b45a; }
+.deal-journal { margin-top: 12px; }
+.deal-journal ol { margin: 8px 0 0; padding-left: 20px; }
+.deal-journal li.current { color: var(--accent); font-weight: 700; }
+.deal-journal button { text-align: left; }
 .round-summary .summary-close { position: absolute; top: 4px; right: 4px; width: 38px; height: 38px; padding: 0; font-size: 28px; line-height: 1; }
 .round-summary h2 { padding-right: 32px; }
 .connection-log { margin-top: 18px; }

@@ -29,6 +29,7 @@ pwsh ./build.ps1 -Target All -Public -AI Off
 - [Свой сервер и администрирование](docs/SERVER.md)
 - [Правила и расчёт](docs/RULES.md)
 - [Боты и модели](docs/BOTS.md)
+- [Запись, обмен и разбор раздач](docs/DEALS.md)
 - [Интерфейс и рисунки карт](docs/UI.md)
 - [Локализация](docs/LOCALIZATION.md)
 - [Проверки](docs/TESTING.md)

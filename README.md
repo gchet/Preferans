@@ -29,6 +29,7 @@ Public builds contain no personal server defaults. Configure your own room-servi
 - [Own server and administration](docs/SERVER.md)
 - [Rules and scoring](docs/RULES.md)
 - [Bots and model integrations](docs/BOTS.md)
+- [Deal recording, sharing and review](docs/DEALS.md)
 - [Interface and card assets](docs/UI.md)
 - [Localization](docs/LOCALIZATION.md)
 - [Testing](docs/TESTING.md)

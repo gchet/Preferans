@@ -19,6 +19,7 @@ import './misere-tracker.css';
 import './start-layout.css';
 import './voice.css';
 import './hint.css';
+import './review.css';
 import {hintHTML, hintInitialPrice, hintTableHTML, type HintData} from './hint';
 import { fitCardFans } from './card-fan-layout';
 const appVersion = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__;
@@ -126,6 +127,7 @@ interface Status extends RoomStatus {
   update?: UpdateInfo;
   aiReview?: AIReview;
   aiEnabled?: boolean;
+  dealTokenSet?: boolean;
   logPath?: string;
   logSize?: number;
   logPathOverride?: boolean;
@@ -147,6 +149,70 @@ interface SaveInfo {
   stage: string;
   host: boolean;
   names: string[];
+}
+interface DealInfo {
+  id: string;
+  table?: string;
+  tableName?: string;
+  round: number;
+  names: string[];
+  createdAt?: number;
+  finishedAt?: number;
+  complete: boolean;
+  events: number;
+  code?: string;
+}
+interface DealSearch {
+  samples?: number;
+  nodes?: number;
+  elapsedMs?: number;
+}
+interface DealEvent {
+  id: string;
+  round?: number;
+  seat: number;
+  action: string;
+  cards?: number[];
+  contract?: Contract;
+  tricks?: number;
+  aim?: number;
+  source?: string;
+  model?: string;
+  why?: string;
+  search?: DealSearch;
+  talonShown?: boolean;
+}
+interface DealReviewStep {
+  index: number;
+  eventIndex?: number;
+  final?: boolean;
+  trick?: boolean;
+  event?: DealEvent;
+  view: View;
+}
+interface DealReviewPlayer {
+  seat: number;
+  name: string;
+  bot?: boolean;
+}
+interface DealReview {
+  deal: DealInfo;
+  seat: number;
+  matched: boolean;
+  players: DealReviewPlayer[];
+  steps: DealReviewStep[];
+  ledger?: Ledger;
+  finalStage?: string;
+}
+interface DealHint {
+  step: number;
+  event: DealEvent;
+  command: {action: string; cards?: number[]; contract?: Contract | null; tricks?: number; aim?: number};
+  source: string;
+  model?: string;
+  why?: string;
+  search?: DealSearch;
+  matches: boolean;
 }
 interface UpdateInfo {
   state: string;
@@ -193,6 +259,23 @@ let lastUpdateError = "";
 let currentPanel = "";
 let hintData: HintData | undefined;
 let hintPrice = 0;
+let dealReview: DealReview | null = null;
+let dealStep = 0;
+let dealHint: DealHint | null = null;
+let dealHintBusy = false;
+let dealHintSeat: number | null = null;
+let dealSeatPicker = false;
+let dealSeatPickerFromReview = false;
+let reviewLastPaint: {dealKey: string; stepKey: string; taken: number[]} | null = null;
+let reviewFlights: Animation[] = [];
+let reviewPaintSeq = 0;
+let reviewHoldTimer: number | null = null;
+const REVIEW_TRICK_PAUSE_MS = 2000;
+let appTab: "game" | "review" = "game";
+let dealList: DealInfo[] | null = null;
+let dealListLoading = false;
+let dealListError = "";
+let dealPool: string | null = null;
 const safeJoin = (value: string[] | null | undefined, separator = "\n") =>
   (value || []).join(separator);
 const suits = ["♠\uFE0E", "♣\uFE0E", "♦\uFE0E", "♥\uFE0E", t("web.main.text268")],
@@ -347,9 +430,10 @@ document.addEventListener('dblclick', (event) => {
   if (!text || text.length > 20000) return;
   void navigator.clipboard?.writeText(text).then(() => notice(t("web.main.text229")));
 });
-function card(c: number, selectable = false, disabled = false) {
+function card(c: number, selectable = false, disabled = false, reviewSeat?: number) {
   const suit = Math.floor(c / 8);
-  return `<button class="card ${suit >= 2 ? "red" : ""} ${selected.includes(c) ? "selected" : ""}" ${selectable ? `data-card="${c}"` : 'tabindex="-1"'} ${disabled ? "disabled" : ""} aria-label="${ranks[c % 8]} ${[t("web.main.text228"), t("web.main.text227"), t("web.main.text226"), t("web.main.text225")][suit]}" ${selectable ? `aria-pressed="${selected.includes(c)}"` : ""}>${face(c)}</button>`;
+  const review = reviewSeat !== undefined && !selectable;
+  return `<button type="button" class="card ${suit >= 2 ? "red" : ""} ${selected.includes(c) ? "selected" : ""}" data-card-value="${c}" ${selectable ? `data-card="${c}"` : review ? `data-deal-seat="${reviewSeat}"` : 'tabindex="-1"'} ${disabled ? "disabled" : ""} aria-label="${ranks[c % 8]} ${[t("web.main.text228"), t("web.main.text227"), t("web.main.text226"), t("web.main.text225")][suit]}" ${selectable ? `aria-pressed="${selected.includes(c)}"` : ""}>${face(c)}</button>`;
 }
 function groupedCards(cards: number[], draw: (c: number) => string) {
   return [0, 1, 2, 3].map(suit => {
@@ -442,7 +526,7 @@ function openTeeth(aim: number) {
 }
 async function changeTeeth(delta: number) {
   const v = status.view!;
-  await rpc("command", {command: {id: crypto.randomUUID(), seat: v.seat, revision: v.revision, action: "teeth", aim: teethAim, delta}});
+  await rpc("command", {command: {id: crypto.randomUUID(), seat: v.seat, revision: v.revision, round: v.round, action: "teeth", aim: teethAim, delta}});
   $<HTMLDialogElement>("#panel").close();
 }
 // The tooth buttons live inside the score drawing, which is itself a button: handle them first.
@@ -491,7 +575,7 @@ async function submitContract(c: Contract) {
   const v = status.view!;
   const context = contractContext;
   if (!context || context.revision !== v.revision || !(v.actions || []).includes(context.action)) throw Error(t("web.main.text201"));
-  await rpc("command", {command: {id: crypto.randomUUID(), revision:v.revision, seat:v.seat, action:context.action, contract:c, cards:context.action === "declare" && !talonThrown(v) ? selected : []}});
+  await rpc("command", {command: {id: crypto.randomUUID(), revision: v.revision, seat: v.seat, round: v.round, action: context.action, contract: c, cards: context.action === "declare" && !talonThrown(v) ? selected : []}});
   selected = []; 
   $<HTMLDialogElement>("#panel").close();
 }
@@ -540,7 +624,7 @@ function waitedSeat(v: View): number {
 let thinkClock: {key: string; since: number; frozenAt: number} | null = null;
 // Every player (bots too) who is to move shows the seconds he has been thinking over the move.
 function updateThinkTimers() {
-  const v = status.view;
+  const v = appTab === "review" ? null : status.view;
   const now = Date.now();
   const paused = status.paused || !!v?.pausedAt;
   let seat = -1;
@@ -590,12 +674,61 @@ function botModelIcon(v:View,seat:number) {
   const label=esc(reviewing ? t("web.ai.review-reopen",{p0:v.players[seat].name}) : inspect ? t(v.debugBotSeat===seat ? "web.debug.hide" : "web.debug.show",{p0:v.players[seat].name}) : `${t("web.ai.tab")}: ${v.players[seat].name}`);
   return `<button type="button" class="bot-model-icon" ${reviewing ? `data-panel="ai-review"` : inspect ? `data-debug-inspect="${seat}" aria-pressed="${v.debugBotSeat===seat}"` : `data-panel="bot-models"`} data-bot-seat="${seat}" aria-label="${label}" title="${label}" ${editable ? "" : "disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m-7 4H3v7h2m14-7h2v7h-2M7 6h10a2 2 0 0 1 2 2v11H5V8a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="9" cy="11" r="1.3" fill="currentColor"/><circle cx="15" cy="11" r="1.3" fill="currentColor"/><path d="M9 15h6" stroke="currentColor" stroke-width="1.7"/></svg></button>`;
 }
+function clearReviewHold() {
+  if (reviewHoldTimer !== null) {
+    window.clearTimeout(reviewHoldTimer);
+    reviewHoldTimer = null;
+  }
+}
+function scheduleReviewHold(review: DealReview, step: number) {
+  clearReviewHold();
+  // After the third card of a trick the table stays on the completed trick
+  // for two seconds before moving on, like the live table before collect.
+  // Backward navigation keeps the trick on screen without a timer.
+  if (!review.steps[step]?.trick || !review.steps[step + 1]) return;
+  reviewHoldTimer = window.setTimeout(() => {
+    reviewHoldTimer = null;
+    if (dealReview !== review || dealStep !== step || appTab !== "review" || dealSeatPicker || document.body.classList.contains("busy")) return;
+    dealStep = step + 1;
+    dealHint = null;
+    dealHintBusy = false;
+    render();
+  }, REVIEW_TRICK_PAUSE_MS);
+}
+function clearReviewFlights() {
+  for (const motion of reviewFlights) {
+    try { motion.cancel(); } catch {}
+  }
+  reviewFlights = [];
+  document.querySelectorAll('.review-flight').forEach(el => el.remove());
+}
 function render() {
   requestAnimationFrame(fitCardFans);
   cancelCardDrag();
-  const v = status.view;
-  syncSummary(v);
-  if (!v || v.id !== startWaitingTable || v.stage !== 'lobby' || v.players.every(p=>p.ready)) startWaitingTable = '';
+  clearReviewHold();
+  reviewPaintSeq++;
+  clearReviewFlights();
+  updateRail();
+  document.body.classList.toggle("review-tab", appTab === "review");
+  if (appTab === "review") {
+    const r = dealReview;
+    if (r && dealSeatPicker) {
+      renderReviewSeatPicker();
+    } else if (r && r.steps.length) {
+      dealStep = Math.max(0, Math.min(dealStep, r.steps.length - 1));
+      const step = r.steps[dealStep];
+      renderRoomLabel(null);
+      document.querySelector('#pause-game')?.remove();
+      syncSummary(null);
+      paintTable(step.view, step);
+    } else {
+      renderReviewPicker();
+    }
+    return;
+  }
+  renderGame();
+}
+function renderRoomLabel(v: View | null) {
   const roomLabel = document.querySelector<HTMLElement>('#header-room')!;
   roomLabel.hidden = !v || !status.room;
   if (v && status.room) {
@@ -608,20 +741,176 @@ function render() {
     roomLabel.textContent = '';
     roomLabel.title = '';
   }
+}
+function renderGame() {
+  const v = status.view;
+  syncSummary(v);
+  if (!v || v.id !== startWaitingTable || v.stage !== 'lobby' || v.players.every(p=>p.ready)) startWaitingTable = '';
+  renderRoomLabel(v);
   document.querySelector('#pause-game')?.remove();
   if (v && !['lobby','finished'].includes(v.stage) && (!v.manualPaused || v.pausedBy === v.seat)) {
     document.querySelector('.topbar nav')!.insertAdjacentHTML('afterbegin', `<button id="pause-game" class="quiet" data-action="${v.manualPaused ? 'resume-play' : 'pause'}" aria-pressed="${!!v.manualPaused}">${v.manualPaused ? t("web.main.text195") : t("web.main.text194")}</button>`);
   }
   if (!v) {
-    document.body.classList.remove("at-table");
+    document.body.classList.remove("at-table", "reviewing");
+    delete document.body.dataset.stage;
     renderStart();
     return;
   }
+  paintTable(v, null);
+}
+function dealReviewPlayers(r: DealReview): DealReviewPlayer[] {
+  const players = (r.players || []).map(p => ({...p}));
+  if (players.length) return players.sort((a, b) => a.seat - b.seat);
+  return (r.deal.names || []).map((name, seat) => ({seat, name}));
+}
+function dealReviewPosition(r: DealReview, step: DealReviewStep): string {
+  if (step.final) return t("web.deals.final_position");
+  const move = (step.eventIndex ?? step.index) + 1;
+  const label = t("web.deals.step", {p0: move, p1: r.deal.events});
+  return step.trick ? `${label} · ${t("web.deals.trick")}` : label;
+}
+function dealNextEventForSeat(r: DealReview, from: number, seat: number): {index: number; event: DealEvent} | null {
+  for (let i = Math.max(0, from); i < r.steps.length; i++) {
+    const ev = r.steps[i].event;
+    if (ev && ev.seat === seat) return {index: i, event: ev};
+  }
+  return null;
+}
+function dealReviewControls(step: DealReviewStep): string {
+  const r = dealReview!;
+  let next = `<p class="muted deal-review-help">${t("web.deals.review_help")}</p>`;
+  if (dealHintSeat != null) {
+    const seat = dealHintSeat;
+    const name = esc(dealReviewPlayers(r).find(p => p.seat === seat)?.name || r.deal.names?.[seat] || t("web.deals.seat", {p0: seat + 1}));
+    const found = dealNextEventForSeat(r, dealStep, seat);
+    if (found) {
+      const target = r.steps[found.index];
+      const move = (target?.eventIndex ?? found.index) + 1;
+      next = `<section class="deal-next-move" data-deal-next><h4>${name} · ${t("web.deals.next_move")}: ${esc(dealCommandText(found.event))}</h4>${dealMeta(found.event)}${found.index === dealStep ? "" : `<button type="button" data-deal-step-to="${found.index}">${t("web.deals.go_to_step", {p0: move})}</button>`}</section>`;
+    } else {
+      next = `<section class="deal-next-move" data-deal-next><h4>${name}</h4><p class="muted">${t("web.deals.no_next_move")}</p></section>`;
+    }
+  }
+  return `${next}<div class="deal-hint-box" id="deal-hint-box">${renderDealHint()}</div>`;
+}
+interface ReviewCardSnap {
+  zone: string;
+  card: number;
+  rect: DOMRect;
+  html: string;
+}
+function reviewCardZone(el: HTMLElement): string {
+  if (el.closest('.trick-cards')) return 'trick';
+  if (el.closest('.hand')) return 'hand';
+  if (el.closest('.player-cards')) return 'exposed';
+  if (el.closest('.discard-tray')) return 'discard';
+  return 'table';
+}
+function reviewZonePriority(zone: string): number {
+  return zone === 'hand' || zone === 'exposed' ? 3 : zone === 'trick' ? 2 : 1;
+}
+function snapshotReviewCards(): ReviewCardSnap[] {
+  const out: ReviewCardSnap[] = [];
+  document.querySelectorAll<HTMLElement>('.playing-field .trick-cards .card, .hand-area .hand .card, .playing-field .player .player-cards .card, .playing-field .dealer-hand .card, .discard-tray .card').forEach(el => {
+    const raw = el.dataset.cardValue;
+    if (raw === undefined) return;
+    const card = Number(raw);
+    const rect = el.getBoundingClientRect();
+    if (!Number.isFinite(card) || !rect.width || !rect.height) return;
+    out.push({zone: reviewCardZone(el), card, rect, html: el.outerHTML});
+  });
+  return out;
+}
+// Review steps move cards between the hands, the trick and the collected
+// stack with the same flight animation the live table uses when a card is
+// played; the trick itself is laid out around the fixed bottom seat.
+function animateReviewStep(oldCards: ReviewCardSnap[], oldTaken: number[], v: View) {
+  if (!oldCards.length || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const duration = interfaceConfig.cardFlightDurationMs;
+  const oldByZone = new Map<string, ReviewCardSnap>();
+  const oldByCard = new Map<number, ReviewCardSnap>();
+  for (const snap of oldCards) {
+    oldByZone.set(`${snap.zone}:${snap.card}`, snap);
+    const prior = oldByCard.get(snap.card);
+    if (!prior || reviewZonePriority(snap.zone) > reviewZonePriority(prior.zone)) oldByCard.set(snap.card, snap);
+  }
+  const present = new Set<number>();
+  const animate = (el: HTMLElement, from: ReviewCardSnap, to: DOMRect, extra?: Keyframe) => {
+    if (typeof el.animate !== 'function' || !to.width || !to.height) return;
+    const dx = from.rect.left - to.left;
+    const dy = from.rect.top - to.top;
+    const sx = from.rect.width / to.width;
+    const sy = from.rect.height / to.height;
+    if (Math.abs(dx) < 1.5 && Math.abs(dy) < 1.5 && Math.abs(sx - 1) < .03 && Math.abs(sy - 1) < .03) return;
+    el.style.zIndex = '8';
+    const motion = el.animate([
+      {...(extra || {}), transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`},
+      {...(extra || {}), transformOrigin: 'top left', transform: 'translate(0px, 0px) scale(1, 1)'},
+    ], {duration, easing: 'cubic-bezier(.22,.61,.36,1)'});
+    reviewFlights.push(motion);
+    const clear = () => el.style.removeProperty('z-index');
+    motion.finished.then(clear, clear);
+  };
+  document.querySelectorAll<HTMLElement>('.playing-field .trick-cards .card, .hand-area .hand .card, .playing-field .player .player-cards .card').forEach(el => {
+    const raw = el.dataset.cardValue;
+    if (raw === undefined) return;
+    const card = Number(raw);
+    present.add(card);
+    const zone = reviewCardZone(el);
+    const from = oldByZone.get(`${zone}:${card}`) || oldByCard.get(card);
+    if (!from) return;
+    animate(el, from, el.getBoundingClientRect());
+  });
+  const leaving = oldCards.filter(snap => snap.zone === 'trick' && !present.has(snap.card));
+  if (!leaving.length) return;
+  const winner = v.players.findIndex((_, i) => (v.taken?.[i] || 0) > (oldTaken[i] || 0));
+  if (winner < 0) return;
+  const targetEl = winner === v.seat
+    ? document.querySelector<HTMLElement>('.hand-area .own-taken')
+    : document.querySelector<HTMLElement>(`.player[data-seat="${winner}"] .top-card-stats [data-taken]`);
+  const target = targetEl?.getBoundingClientRect();
+  if (!target || !target.width) return;
+  for (const snap of leaving) {
+    const ghost = document.createElement('div');
+    ghost.className = 'review-flight';
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.style.left = `${snap.rect.left}px`;
+    ghost.style.top = `${snap.rect.top}px`;
+    ghost.style.width = `${snap.rect.width}px`;
+    ghost.style.height = `${snap.rect.height}px`;
+    ghost.innerHTML = snap.html.replace(/^<button\b/, '<div').replace(/<\/button>$/, '</div>');
+    document.body.append(ghost);
+    if (typeof ghost.animate !== 'function') { ghost.remove(); continue; }
+    const dx = target.left + target.width / 2 - (snap.rect.left + snap.rect.width / 2);
+    const dy = target.top + target.height / 2 - (snap.rect.top + snap.rect.height / 2);
+    const scale = Math.max(.2, Math.min(target.width / snap.rect.width, target.height / snap.rect.height));
+    const motion = ghost.animate([
+      {transform: 'translate(0, 0) scale(1)', opacity: 1},
+      {transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: .25},
+    ], {duration, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards'});
+    reviewFlights.push(motion);
+    const done = () => ghost.remove();
+    motion.finished.then(done, done);
+  }
+}
+function paintTable(v: View, reviewStep: DealReviewStep | null) {
+  const review = !!reviewStep;
+  const reviewData = review ? dealReview : null;
+  const reviewDealKey = review && reviewData ? `${reviewData.deal.id}/${reviewData.seat}` : '';
+  const reviewStepKey = review ? `${reviewDealKey}/${dealStep}` : '';
+  const previousPaint = review ? reviewLastPaint : null;
+  const reviewMoved = review && !!previousPaint && previousPaint.dealKey === reviewDealKey && previousPaint.stepKey !== reviewStepKey;
+  const oldCards = reviewMoved ? snapshotReviewCards() : null;
+  const oldTaken = reviewMoved && previousPaint ? previousPaint.taken : [];
   document.body.classList.add("at-table");
+  document.body.classList.toggle("reviewing", review);
   document.body.dataset.stage = v.stage;
-  const mine = v.actor === v.seat;
-  const actingSeat = status.paused ? -1 : waitedSeat(v);
-  const turnText = status.paused ? t("web.main.text194") : actingSeat < 0 ? stages[v.stage] : actingSeat === v.seat ? t("web.main.text193") : `${t("web.main.text192", {p0: v.players[actingSeat]?.name || ""})}`;
+  const mine = !review && v.actor === v.seat;
+  const actingSeat = review ? (reviewStep!.event?.seat ?? -1) : (status.paused ? -1 : waitedSeat(v));
+  const turnText = review
+    ? (actingSeat >= 0 && v.players[actingSeat] ? `${t("web.main.text192", {p0: v.players[actingSeat].name})}` : stages[v.stage])
+    : status.paused ? t("web.main.text194") : actingSeat < 0 ? stages[v.stage] : actingSeat === v.seat ? t("web.main.text193") : `${t("web.main.text192", {p0: v.players[actingSeat]?.name || ""})}`;
   const title = v.allPass
     ? passLabel(v)
     : contract(v.contract || v.bid);
@@ -643,14 +932,18 @@ function render() {
       : "";
   const dealerHand = v.misereCards?.length ? misereTracker(v) : v.allPass && v.players.length === 4 ? (dealerPassHand ? `<div class="revealed-talon dealer-hand" aria-label="${t("web.main.text188")}">${dealerPassHand}</div>` : "") : v.allPass && v.players.length === 3 ? (v.trickNo < 2 ? `<div class="revealed-talon dealer-hand" aria-label="${t("web.main.text187")}">${[0,1].map(i=>i<v.trickNo ? '<span class="card-back" style="visibility:hidden" aria-hidden="true"></span>' : i<(v.talon?.length || 0) ? card(v.talon![i]) : `<div class="card-back" aria-label="${t("web.main.text186")}"></div>`).join("")}</div>` : "") : v.stage === "auction" || (v.talon?.length && ["discard", "defend", "option", "return", "dealer-choice", "dealer-whist", "mode"].includes(v.stage)) || playedTalon ? `<div class="revealed-talon dealer-hand${v.players.length === 4 && v.stage !== "auction" && !playedTalon && !v.talonShown ? " talon-temp" : ""}" aria-label="${t("web.main.text187")}">${v.stage === "auction" || (playedTalon && !v.talonShown) ? `<div class="card-back" aria-label="${t("web.main.text186")}"></div><div class="card-back" aria-label="${t("web.main.text186")}"></div>` : (v.talon || []).map(c => card(c)).join("")}</div>` : "";
   const canSelect =
-    mine && v.claim == null && !status.paused && ((v.stage === "play" && v.turn === v.seat) || (v.stage === "discard" && !talonThrown(v)));
+    !review && mine && v.claim == null && !status.paused && ((v.stage === "play" && v.turn === v.seat) || (v.stage === "discard" && !talonThrown(v)));
+  const mainPlayer = review && reviewData ? (dealReviewPlayers(reviewData).find(p => p.seat === v.seat)?.name || '') : '';
+  const heading = review && reviewData
+    ? `<section class="table-heading review-heading"><div><div class="heading-title"><h1>${esc(title)}</h1><small class="review-context">${esc((reviewData.deal.names || []).join(" · "))} · ${esc(t("web.deals.round", {p0: reviewData.deal.round}))} · ${esc(stages[v.stage] || v.stage)} · <span class="deal-position">${esc(dealReviewPosition(reviewData, reviewStep!))}</span></small></div><button type="button" class="quiet deal-main-seat" data-deal-seat-change title="${esc(t("web.deals.change_main"))}">${esc(t("web.deals.main_player", {p0: mainPlayer}))}</button><button type="button" class="quiet" data-deal-review-close>← ${t("web.deals.deals_back")}</button></div></section>`
+    : `<section class="table-heading"><div><div class="heading-title"><h1>${v.stage === "lobby" ? t("web.main.text163") : esc(title)}</h1>${passReminder(v) ? `<small class="pass-reminder">${esc(passReminder(v))}</small>` : ""}</div><button data-panel="score">${tableProgress(v)}</button></div></section>`;
   $("#app").innerHTML =
-    `<section class="table-heading"><div><div class="heading-title"><h1>${v.stage === "lobby" ? t("web.main.text163") : esc(title)}</h1>${passReminder(v) ? `<small class="pass-reminder">${esc(passReminder(v))}</small>` : ""}</div><button data-panel="score">${tableProgress(v)}</button></div></section>
+    `${heading}
  <div class="playing-field ${v.players.length === 3 ? "three-player-table" : ""}"><section class="opponents">${other
    .map(
      ({ p, i }) =>
-       `<article data-seat="${i}" class="player ${(i-v.seat+v.players.length)%v.players.length === 1 ? 'player-left' : 'player-right'} ${v.players.length === 4 && (i - v.seat + 4) % 4 === 2 ? "player-top" : ""} ${actingSeat === i ? "active" : ""} ${!p.bot && !status.connected[i] ? "connection-lost" : ""}"><div class="player-info"><div class="speech">${esc(role(v, i))}</div>${!p.bot && !status.connected[i] ? `<small class="reconnecting-label">${t("web.main.text164")}<span class="connection-detail">${esc(connectionDetail(i))}</span></small>` : ""}${actingSeat === i ? `<span class="turn-badge">${t("web.main.text165")}</span>` : ""}${p.bot ? "" : `<div class="avatar">${esc(p.name.slice(0, 1))}</div>`}<div><strong>${p.bot ? botModelIcon(v,i) : ""}${esc(p.name)}</strong>${p.bot ? "" : tableVoiceIcon(i, false)}<div class="seat-marks">${v.stage !== "lobby" && v.round > 0 ? `<span data-taken title="${t("web.main.text166")}">${v.taken?.[i] || 0}</span>${i === (v.dealer + 1) % v.players.length ? `<span class="first-hand">${t("web.main.text162")}</span>` : ""}` : ""}</div></div></div><div class="player-cards">${(v.players.length === 4 && i === v.dealer ? dealerHand : "") + (p.cards?.length
-           ? `<div class="exposed">${groupedCards(p.cards, c => card(c, mine && v.claim == null && !status.paused && v.stage === "play" && v.turn === i, mine && v.stage === "play" && v.turn === i && !(v.legal || []).includes(c)))}</div>`
+       `<article data-seat="${i}" class="player ${(i-v.seat+v.players.length)%v.players.length === 1 ? 'player-left' : 'player-right'} ${v.players.length === 4 && (i - v.seat + 4) % 4 === 2 ? "player-top" : ""} ${actingSeat === i ? "active" : ""} ${review && dealHintSeat === i ? "hint-seat" : ""} ${!review && !p.bot && !status.connected[i] ? "connection-lost" : ""}"><div class="player-info"><div class="speech">${esc(role(v, i))}</div>${!review && !p.bot && !status.connected[i] ? `<small class="reconnecting-label">${t("web.main.text164")}<span class="connection-detail">${esc(connectionDetail(i))}</span></small>` : ""}${actingSeat === i ? `<span class="turn-badge">${t("web.main.text165")}</span>` : ""}${p.bot ? "" : `<div class="avatar">${esc(p.name.slice(0, 1))}</div>`}<div><strong>${p.bot ? (review ? "" : botModelIcon(v,i)) : ""}${esc(p.name)}</strong>${p.bot || review ? "" : tableVoiceIcon(i, false)}<div class="seat-marks">${v.stage !== "lobby" && v.round > 0 ? `<span data-taken title="${t("web.main.text166")}">${v.taken?.[i] || 0}</span>${i === (v.dealer + 1) % v.players.length ? `<span class="first-hand">${t("web.main.text162")}</span>` : ""}` : ""}</div></div></div><div class="player-cards"${review ? ` data-deal-seat="${i}"` : ""}>${(v.players.length === 4 && i === v.dealer ? dealerHand : "") + (p.cards?.length
+           ? `<div class="exposed">${groupedCards(p.cards, c => card(c, mine && v.claim == null && !status.paused && v.stage === "play" && v.turn === i, mine && v.stage === "play" && v.turn === i && !(v.legal || []).includes(c), review ? i : undefined))}</div>`
            : p.count
              ? v.players.length === 4 && (i - v.seat + 4) % 4 === 2
                ? `<div class="closed-hand" aria-label="${t("web.main.text167", {p0: p.count})}">${Array.from({length: p.count}, () => `<div class="card-back"></div>`).join("")}</div>`
@@ -660,19 +953,58 @@ function render() {
    .join("")}</section>
 
  ${v.stage === "lobby"
-     ? `<section class="center lobby"><div class="table-symbol">♠</div><h2>${t("web.main.text173", {p0: v.players.length})}</h2><p>${rulesSummary(v.rules || defaultRules, v.target)}</p><button data-panel="settings" class="quiet">${t("web.main.text174")}</button>${appearance.debug && status.host && !v.players[0].ready ? `<button data-panel="debug-bots">${t("web.main.text172", {p0: debugBotsLabel(v.debugBots)})}</button>` : appearance.debug && v.debugBots ? `<p>${t("web.main.text172", {p0: debugBotsLabel(v.debugBots)})}</p>` : ""}</section>`
+     ? `<section class="center lobby"><div class="table-symbol">♠</div><h2>${t("web.main.text173", {p0: v.players.length})}</h2><p>${rulesSummary(v.rules || defaultRules, v.target)}</p>${review ? "" : `<button data-panel="settings" class="quiet">${t("web.main.text174")}</button>${appearance.debug && status.host && !v.players[0].ready ? `<button data-panel="debug-bots">${t("web.main.text172", {p0: debugBotsLabel(v.debugBots)})}</button>` : appearance.debug && v.debugBots ? `<p>${t("web.main.text172", {p0: debugBotsLabel(v.debugBots)})}</p>` : ""}`}</section>`
      : `<section class="center"><div class="table-announcement"><div class="turn-message">${esc(title)}<br>${esc(turnText)}</div>${v.players.length === 3 ? dealerHand : ""}</div>${poolDrawing(v, esc, {teeth: teethAllowed(v), dots: appearance.poolDots !== false})}<div class="trick-label">${v.stage === "trick" ? `${t("web.main.text170", {p0: esc(v.players[v.winner]?.name)})}` : v.stage === "round" || v.stage === "finished" ? t("web.main.text169") : `${t("web.main.text168", {p0: Math.min(v.trickNo + 1, 10)})}`}</div><div class="trick-cards">${(["play", "trick"].includes(v.stage) ? v.trick || [] : []).filter(p => p.seat >= 0).map((p, n) => {
       const rel = p.seat < 0 ? -1 : (p.seat - v.seat + v.players.length) % v.players.length;
       const pos = rel === 0 ? "self" : rel === 1 ? "left" : v.players.length === 4 && rel === 2 ? "top" : "right";
       return `<div class="trick-seat-${pos}" style="--trick-order:${n}">${card(p.card)}<small>${p.seat < 0 ? t("web.main.text171") : esc(v.players[p.seat].name)}</small></div>`;
-    }).join("") || ""}</div>${v.stage === "round" || v.stage === "finished" ? roundSummary(v) : ""}</section>`}
- </div>${v.stage === "discard" && mine && talonThrown(v) ? `<section class="discard-tray-spacer" aria-hidden="true"></section>` : ""}${v.stage === "discard" && mine && !talonThrown(v) ? `<section class="discard-tray" aria-label="${t("web.main.text175")}"><span>${t("web.main.text176", {p0: selected.length})}</span>${selected.map(c => card(c, true)).join("")}</section>` : ""}<section data-seat="${v.seat}" class="hand-area ${actingSeat === v.seat ? "active-hand" : ""}"><div class="hand-label"><strong>${esc(v.players[v.seat].name)} ${v.players[v.seat].bot ? "" : tableVoiceIcon(v.seat, true)} <span class="own-taken" data-taken title="${t("web.main.text166")}">${v.taken?.[v.seat] || 0}</span> <small>${t("web.main.text185", {p10: esc(role(v, v.seat)), p11: v.dealer === v.seat ? t("web.main.text177") : ""})}</small></strong><span>${v.stage === "finished" ? t("web.main.text184") : v.stage === "round" ? t("web.main.text183") : mine && v.claim == null && v.stage === "play" && v.turn !== v.seat ? `${t("web.main.text182", {p0: esc(v.players[v.turn].name)})}` : mine ? t("web.main.text181") : v.stage === "lobby" ? t("web.main.text180") : `${t("web.main.text179", {p0: esc(v.players[v.actor]?.name || t("web.main.text178"))})}`}</span></div>${v.players.length === 4 && v.seat === v.dealer ? dealerHand : ""}<div class="hand" style="--count:${Math.max(hand.length, 1)}">${groupedCards(hand.filter(c => v.stage !== "discard" || talonThrown(v) || !selected.includes(c)), c => card(c, canSelect , canSelect && v.stage === "play" && !(v.legal || []).includes(c)))}</div><div class="action-area">${actionControls(v)}</div></section>`;
-  document.querySelector('.playing-field')?.insertAdjacentHTML('beforeend', lastTrick(v) + shortPauseButton(v));
-  if(status.host && v.debugWaitingSeat!=null) {
+    }).join("") || ""}</div>${!review && (v.stage === "round" || v.stage === "finished") ? roundSummary(v) : ""}</section>`}
+ </div>${!review && v.stage === "discard" && mine && talonThrown(v) ? `<section class="discard-tray-spacer" aria-hidden="true"></section>` : ""}${!review && v.stage === "discard" && mine && !talonThrown(v) ? `<section class="discard-tray" aria-label="${t("web.main.text175")}"><span>${t("web.main.text176", {p0: selected.length})}</span>${selected.map(c => card(c, true)).join("")}</section>` : ""}<section data-seat="${v.seat}" class="hand-area ${actingSeat === v.seat ? "active-hand" : ""} ${review && dealHintSeat === v.seat ? "hint-seat" : ""}"><div class="hand-label"><strong>${esc(v.players[v.seat].name)} ${v.players[v.seat].bot || review ? "" : tableVoiceIcon(v.seat, true)} <span class="own-taken" data-taken title="${t("web.main.text166")}">${v.taken?.[v.seat] || 0}</span> <small>${t("web.main.text185", {p10: esc(role(v, v.seat)), p11: v.dealer === v.seat ? t("web.main.text177") : ""})}</small></strong><span>${review ? "" : v.stage === "finished" ? t("web.main.text184") : v.stage === "round" ? t("web.main.text183") : mine && v.claim == null && v.stage === "play" && v.turn !== v.seat ? `${t("web.main.text182", {p0: esc(v.players[v.turn].name)})}` : mine ? t("web.main.text181") : v.stage === "lobby" ? t("web.main.text180") : `${t("web.main.text179", {p0: esc(v.players[v.actor]?.name || t("web.main.text178"))})}`}</span></div>${v.players.length === 4 && v.seat === v.dealer ? dealerHand : ""}<div class="hand"${review ? ` data-deal-seat="${v.seat}"` : ""} style="--count:${Math.max(hand.length, 1)}">${groupedCards(hand.filter(c => v.stage !== "discard" || talonThrown(v) || !selected.includes(c)), c => card(c, canSelect , canSelect && v.stage === "play" && !(v.legal || []).includes(c), review ? v.seat : undefined))}</div><div class="action-area ${review ? "review-area" : ""}">${review ? dealReviewControls(reviewStep!) : actionControls(v)}</div></section>`;
+  document.querySelector('.playing-field')?.insertAdjacentHTML('beforeend', lastTrick(v) + (review ? "" : shortPauseButton(v)));
+  if (review) {
+    reviewLastPaint = {dealKey: reviewDealKey, stepKey: reviewStepKey, taken: [...(v.taken || [])]};
+    if (oldCards) {
+      const seq = ++reviewPaintSeq;
+      requestAnimationFrame(() => {
+        if (seq === reviewPaintSeq && document.body.classList.contains('reviewing')) animateReviewStep(oldCards, oldTaken, v);
+      });
+    }
+  } else {
+    reviewLastPaint = null;
+  }
+  if(!review && status.host && v.debugWaitingSeat!=null) {
     document.querySelector<HTMLElement>(`.bot-model-icon[data-bot-seat="${v.debugWaitingSeat}"]`)?.closest<HTMLElement>('.player')?.setAttribute('data-debug-waiting',String(v.debugWaitingSeat));
   }
-  if (v.players.length === 3 && v.stage !== 'lobby' && v.round > 0 && v.seat === (v.dealer + 1) % v.players.length) {
+  if (!review && v.players.length === 3 && v.stage !== 'lobby' && v.round > 0 && v.seat === (v.dealer + 1) % v.players.length) {
     document.querySelector('.hand-label > strong')!.insertAdjacentHTML('beforeend', `<span class="first-hand own-first-hand">${t("web.main.text162")}</span>`);
+  }
+}
+function updateRail() {
+  for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-app-tab]')) {
+    const active = tab.dataset.appTab === appTab;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  }
+  const group = document.querySelector<HTMLElement>('#rail-review');
+  if (!group) return;
+  const r = dealReview;
+  // The review controls keep fixed positions for the whole review: they stay
+  // visible and only become disabled while a picker or request is busy.
+  const visible = !!r && r.steps.length > 0 && appTab === 'review';
+  group.hidden = !visible;
+  if (!r || !visible) return;
+  const locked = dealSeatPicker || document.body.classList.contains('busy');
+  const last = r.steps.length - 1;
+  const prev = group.querySelector<HTMLButtonElement>('[data-deal-step="-1"]');
+  const next = group.querySelector<HTMLButtonElement>('[data-deal-step="1"]');
+  const hint = group.querySelector<HTMLButtonElement>('[data-deal-hint]');
+  if (prev) prev.disabled = locked || dealStep <= 0;
+  if (next) next.disabled = locked || dealStep >= last;
+  const step = r.steps[dealStep];
+  if (hint) {
+    hint.hidden = false;
+    hint.disabled = locked || dealHintBusy || !step?.event;
+    hint.setAttribute('aria-busy', String(dealHintBusy));
   }
 }
 function debugBotsLabel(mode?: string) { return mode === "pass" ? t("web.main.text099") : mode === "misere" ? t("web.main.text098") : t("web.main.text100"); }
@@ -709,7 +1041,8 @@ function actionControls(v: View) {
 function roundSummary(v: View) {
   if (summaryHidden) return "";
   const l = v.history?.at(-1);
-  return `<div class="round-summary" data-dismiss-summary tabindex="0" aria-label="${t("web.main.text140")}"><button class="summary-close" data-close-summary aria-label="${t("web.main.text141")}">×</button><h2>${v.stage === "finished" ? t("web.main.text137") : t("web.main.text136")}</h2>${v.players.map((p, i) => `<div><span>${esc(p.name)}</span><strong>${v.stage === "finished" ? `${t("web.main.text139", {p0: wholeWhists(v.results)[i].toLocaleString(locale)})}` : `${t("web.main.text138", {p0: l?.pool[i] || 0, p1: l?.mountain[i] || 0})}`}</strong></div>`).join("")}${l?.amnesty ? `<p class="muted">${amnestyText(l)}</p>` : ""}<button data-panel="score">${t("web.main.text142")}</button></div>`;
+  const saveDeal = status.host && appearance.dealSaveMode === "manual" ? `<button type="button" data-deal-save>${t("web.deals.save")}</button>` : "";
+  return `<div class="round-summary" data-dismiss-summary tabindex="0" aria-label="${t("web.main.text140")}"><button class="summary-close" data-close-summary aria-label="${t("web.main.text141")}">×</button><h2>${v.stage === "finished" ? t("web.main.text137") : t("web.main.text136")}</h2>${v.players.map((p, i) => `<div><span>${esc(p.name)}</span><strong>${v.stage === "finished" ? `${t("web.main.text139", {p0: wholeWhists(v.results)[i].toLocaleString(locale)})}` : `${t("web.main.text138", {p0: l?.pool[i] || 0, p1: l?.mountain[i] || 0})}`}</strong></div>`).join("")}${l?.amnesty ? `<p class="muted">${amnestyText(l)}</p>` : ""}${saveDeal}<button data-panel="score">${t("web.main.text142")}</button></div>`;
 }
 function updateCreateLimit(r = appearance.tableRules || defaultRules, target = appearance.poolTarget || 30) {
   const form = document.querySelector<HTMLFormElement>('#create-form');
@@ -758,6 +1091,193 @@ async function loadSaves() {
     notice(String(e));
   }
 }
+function dealSourceLabel(source?: string): string {
+  const map: Record<string, string> = {
+    human: t("web.deals.source_human"),
+    "local-bot": t("web.deals.source_local_bot"),
+    "ai-model": t("web.deals.source_ai_model"),
+    "forced-fallback": t("web.deals.source_forced_fallback"),
+  };
+  return map[source || "human"] || source || "";
+}
+function dealCommandText(c: {action: string; cards?: number[]; contract?: Contract | null; tricks?: number; aim?: number}): string {
+  const parts = [actions[c.action] || c.action];
+  if (c.contract) parts.push(contract(c.contract));
+  if (c.tricks) parts.push(String(c.tricks));
+  if (c.aim !== undefined) parts.push(String(c.aim));
+  const cards = (c.cards || []).map((c) => `${ranks[c % 8]}${suits[c >> 3]}`).join(" ");
+  if (cards) parts.push(cards);
+  return parts.join(" · ");
+}
+function dealMeta(ev: DealEvent): string {
+  const bits = [`${t("web.deals.source")}: ${esc(dealSourceLabel(ev.source))}`];
+  if (ev.model) bits.push(t("web.deals.model", {p0: esc(ev.model)}));
+  if (ev.search) bits.push(t("web.deals.search_stats", {p0: ev.search.samples || 0, p1: ev.search.nodes || 0, p2: ev.search.elapsedMs || 0}));
+  return `<p class="muted">${bits.join(" · ")}</p>${ev.why ? `<p>${t("web.deals.why")}: ${esc(ev.why)}</p>` : ""}`;
+}
+function dealCardsRow(cards: number[], label: string): string {
+  return cards.length ? `<h4>${label}</h4><div class="deal-trick">${cards.map((c) => miniCard(c)).join("")}</div>` : "";
+}
+function dealHandsHTML(view: View): string {
+  return `<div class="deal-hands">${view.players.map((p, i) => `<div class="deal-hand"><div class="deal-hand-head"><strong>${esc(p.name)}</strong>${i === view.dealer ? ` <small>${t("web.main.text248")}</small>` : ""}${i === view.declarer && (view.contract || view.bid) ? ` <small>${esc(contract(view.contract || view.bid))}</small>` : ""} <small>${t("web.deals.taken")}: ${view.taken?.[i] || 0}</small></div><div class="deal-cards">${(p.cards || []).map((c) => miniCard(c)).join("")}</div></div>`).join("")}</div>`;
+}
+function dealTrickHTML(view: View): string {
+  const trick = view.trick || [];
+  if (trick.length) return `<h4>${t("web.deals.trick")}</h4><div class="deal-trick">${trick.map((p) => `<div>${miniCard(p.card)}<small>${esc(view.players[p.seat]?.name || "")}</small></div>`).join("")}</div>`;
+  const last = view.lastTrick || [];
+  if (last.length) return `<h4>${t("web.deals.last_trick")}</h4><div class="deal-trick">${last.map((p) => `<div>${miniCard(p.card)}<small>${esc(view.players[p.seat]?.name || "")}</small></div>`).join("")}</div>`;
+  return "";
+}
+function dealScoreHTML(view: View): string {
+  if (!view.pool?.length || !view.players?.length) return "";
+  return `<table class="deal-score"><thead><tr><th></th>${view.players.map((p) => `<th>${esc(p.name)}</th>`).join("")}</tr></thead><tbody><tr><th>${t("web.main.text006")}</th>${view.pool.map((v) => `<td>${v}</td>`).join("")}</tr><tr><th>${t("web.main.text049")}</th>${(view.mountain || []).map((v) => `<td>${v}</td>`).join("")}</tr></tbody></table>`;
+}
+function renderDealHint(): string {
+  if (dealHintBusy) return `<p class="muted">${t("web.deals.hinting")}</p>`;
+  const h = dealHint;
+  if (!h) return "";
+  const lines = [`<p><strong>${t("web.deals.hint_command", {p0: esc(dealCommandText(h.command))})}</strong></p>`];
+  lines.push(`<p class="muted">${t("web.deals.source")}: ${esc(dealSourceLabel(h.source))}${h.model ? ` · ${t("web.deals.model", {p0: esc(h.model)})}` : ""}</p>`);
+  if (h.why) lines.push(`<p>${t("web.deals.why")}: ${esc(h.why)}</p>`);
+  else if (h.source === "ai-model") lines.push(`<p class="muted">${t("web.deals.hint_no_why")}</p>`);
+  if (h.search) lines.push(`<p class="muted">${t("web.deals.search_stats", {p0: h.search.samples || 0, p1: h.search.nodes || 0, p2: h.search.elapsedMs || 0})}</p>`);
+  lines.push(`<p class="${h.matches ? "deal-hint-same" : "deal-hint-diff"}">${h.matches ? t("web.deals.hint_same") : t("web.deals.hint_diff", {p0: esc(dealCommandText(h.event))})}</p>`);
+  return lines.join("");
+}
+function formatDealDate(when: number): string {
+  return when ? new Date(when).toLocaleString(locale, {day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hour12:false}) : "";
+}
+function dealDate(d: DealInfo): string {
+  return formatDealDate(d.finishedAt || d.createdAt || 0);
+}
+function dealInfoMeta(d: DealInfo): string {
+  const parts = [t("web.deals.round", {p0: d.round})];
+  const date = dealDate(d);
+  if (date) parts.push(date);
+  parts.push(t("web.deals.events", {p0: d.events}));
+  if (!d.complete) parts.push(t("web.deals.incomplete"));
+  return parts.join(" · ");
+}
+interface DealPool { key: string; table?: string; name?: string; deals: DealInfo[]; first: number; latest: number; }
+function dealPools(deals: DealInfo[]): DealPool[] {
+  const pools = new Map<string, DealPool>();
+  for (const d of deals) {
+    const key = d.table || "";
+    let pool = pools.get(key);
+    if (!pool) { pool = {key, table: d.table, name: "", deals: [], first: 0, latest: 0}; pools.set(key, pool); }
+    // Pools are grouped by the internal table id, but the human table name
+    // (the host in seat 0) is what the user sees.
+    const name = (d.tableName || d.names?.[0] || "").trim();
+    if (!pool.name && name) pool.name = name;
+    pool.deals.push(d);
+    const started = d.createdAt || d.finishedAt || 0;
+    const updated = d.finishedAt || d.createdAt || 0;
+    if (started && (!pool.first || started < pool.first)) pool.first = started;
+    if (updated > pool.latest) pool.latest = updated;
+  }
+  return [...pools.values()].sort((a, b) => b.latest - a.latest || a.key.localeCompare(b.key));
+}
+function dealPoolLabel(pool: DealPool): string {
+  if (!pool.table) return t("web.deals.pool_unknown");
+  return t("web.deals.pool_table", {p0: pool.name || "—"});
+}
+function dealPoolWhen(pool: DealPool): string {
+  const first = formatDealDate(pool.first || pool.latest);
+  const latest = formatDealDate(pool.latest || pool.first);
+  if (!first) return "";
+  if (!latest || latest === first) return first;
+  return `${first} — ${latest}`;
+}
+function dealReviewItemHTML(d: DealInfo): string {
+  const code = d.code ? `<div class="deal-code"><code>${esc(d.code)}</code><button type="button" data-deal-copy-code="${esc(d.code)}">${t("web.deals.copy_code")}</button></div>` : "";
+  return `<article class="deal-item deal-review-item"><div class="deal-info"><strong>${esc((d.names || []).join(" · "))}</strong><small>${esc(dealInfoMeta(d))}</small>${code}</div><div class="deal-actions"><button type="button" data-deal-review="${esc(d.id)}">${t("web.deals.review")}</button><button type="button" data-deal-publish="${esc(d.id)}">${t("web.deals.publish")}</button><button type="button" data-deal-delete="${esc(d.id)}">${t("web.deals.delete")}</button></div></article>`;
+}
+function renderReviewPicker() {
+  reviewLastPaint = null;
+  document.body.classList.remove("at-table", "reviewing");
+  delete document.body.dataset.stage;
+  renderRoomLabel(null);
+  document.querySelector('#pause-game')?.remove();
+  const app = $("#app");
+  if (dealList === null && !dealListLoading && !dealListError) void loadReviewDeals();
+  let body = "";
+  if (dealListError) {
+    body = `<p class="muted">${t("web.deals.list_error", {p0: esc(dealListError)})}</p><button type="button" data-deal-list-refresh>${t("web.deals.retry")}</button>`;
+  } else if (dealList === null) {
+    body = `<p class="muted">${t("web.deals.list_loading")}</p>`;
+  } else if (!dealList.length) {
+    body = `<p class="muted">${t("web.deals.list_empty")}</p>`;
+  } else {
+    const pools = dealPools(dealList);
+    let pool: DealPool | undefined;
+    if (dealPool !== null) {
+      pool = pools.find(p => p.key === dealPool);
+      if (!pool) { dealPool = null; renderReviewPicker(); return; }
+    }
+    if (!pool) {
+      body = `<div class="deal-pools">${pools.map(p => {
+        const when = dealPoolWhen(p);
+        const title = [dealPoolLabel(p), when].filter(Boolean).join(" · ") || t("web.deals.pool_unknown");
+        return `<button type="button" class="pool-item" data-deal-pool="${esc(p.key)}" title="${esc(title)}"><strong>${esc(dealPoolLabel(p))}</strong><small>${esc(t("web.deals.pool_meta", {p0: p.deals.length, p1: when || "—"}))}</small></button>`;
+      }).join("")}</div>`;
+    } else {
+      const when = dealPoolWhen(pool);
+      body = `<div class="review-list-head"><button type="button" class="quiet" data-deal-pool-back>← ${t("web.deals.pools_back")}</button><div><strong>${esc(dealPoolLabel(pool))}</strong>${when ? `<small>${esc(when)}</small>` : ""}</div></div><div class="deal-list review-deal-list">${pool.deals.map(dealReviewItemHTML).join("")}</div>`;
+    }
+  }
+  const heading = dealPool === null ? t("web.deals.pools_title") : t("web.deals.deals_title");
+  app.innerHTML = `<section class="review-home"><div class="review-top"><div><p class="eyebrow">${t("web.deals.review")}</p><h1>${heading}</h1><p class="muted">${t("web.deals.pools_help")}</p></div><div class="toolbar"><button type="button" data-deal-list-refresh ${dealListLoading ? "disabled" : ""}>${t("web.deals.refresh")}</button></div></div>${body}</section>`;
+  updateRail();
+}
+function renderReviewSeatPicker() {
+  const r = dealReview!;
+  const players = dealReviewPlayers(r);
+  reviewLastPaint = null;
+  document.body.classList.remove("at-table", "reviewing");
+  delete document.body.dataset.stage;
+  renderRoomLabel(null);
+  document.querySelector('#pause-game')?.remove();
+  syncSummary(null);
+  const cancel = dealSeatPickerFromReview
+    ? `<button type="button" class="quiet" data-deal-seat-cancel>← ${t("web.deals.back_to_review")}</button>`
+    : `<button type="button" class="quiet" data-deal-review-close>← ${t("web.deals.deals_back")}</button>`;
+  $("#app").innerHTML = `<section class="review-seat-picker">
+    <div class="review-top"><div><p class="eyebrow">${t("web.deals.review")}</p><h1>${t("web.deals.choose_main_title")}</h1><p class="muted">${t("web.deals.choose_main_help")}</p></div>${cancel}</div>
+    <div class="seat-picker-list" role="group" aria-label="${esc(t("web.deals.choose_main_title"))}">${players.map(p => {
+      const name = p.name || t("web.deals.seat", {p0: p.seat + 1});
+      return `<button type="button" class="seat-picker-item ${p.seat === r.seat ? "current" : ""}" data-deal-main-seat="${p.seat}" aria-pressed="${p.seat === r.seat}"><strong>${esc(name)}</strong><small>${t(p.bot ? "web.deals.player_bot" : "web.deals.player_human")} · ${esc(t("web.deals.seat", {p0: p.seat + 1}))}</small></button>`;
+    }).join("")}</div>
+  </section>`;
+  updateRail();
+}
+async function loadReviewDeals() {
+  if (dealListLoading) return;
+  dealListLoading = true;
+  dealListError = "";
+  if (appTab === "review" && !dealReview) renderReviewPicker();
+  try {
+    dealList = await rpc<DealInfo[]>("deal-list");
+  } catch (e) {
+    dealListError = e instanceof Error ? e.message : String(e);
+  } finally {
+    dealListLoading = false;
+    if (appTab === "review" && !dealReview) renderReviewPicker();
+  }
+}
+async function reloadDealLists() {
+  if (dealList !== null || appTab === "review") await loadReviewDeals();
+}
+function paintDealHint() {
+  const box = document.querySelector<HTMLElement>("#deal-hint-box");
+  if (box) box.innerHTML = renderDealHint();
+  updateRail();
+}
+function updateDealTokenStatus() {
+  const statusEl = document.querySelector<HTMLElement>("#deal-token-status");
+  if (statusEl) statusEl.textContent = status.dealTokenSet ? t("web.deals.token_set") : t("web.deals.token_not_set");
+  const input = document.querySelector<HTMLInputElement>('#settings-deals [name="deal-token"]');
+  if (input) input.placeholder = status.dealTokenSet ? t("web.deals.token_set") : t("web.deals.token_not_set");
+}
 const rulesHTML = `<p>${t("web.main.text108")}</p><p>${t("web.main.text109")}</p><p>${t("web.main.text110")}</p><p>${t("web.dealer_whist.rule")}</p><p><strong>${t("web.main.text111")}</strong> ${t("web.main.text112")}</p>`;
 function previewDeck() {
   const form = document.querySelector<HTMLFormElement>("#settings-form");
@@ -789,7 +1309,7 @@ document.addEventListener("click", e => {
     t.setAttribute("aria-selected", String(active));
     document.getElementById(t.getAttribute("aria-controls")!)!.hidden = !active;
   });
-  // Play, Cards and Connection settings are saved as soon as they change; only Rules and AI need the button.
+  // Play, Cards, Connection and Deals settings are saved as soon as they change; only Rules and AI need the button.
   const save = document.querySelector<HTMLButtonElement>("#settings-form > button.primary");
   if (save) save.hidden = !["game", "ai"].includes(tab.dataset.settingsTab || "");
 });
@@ -807,7 +1327,8 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", e => {
   const el = e.target as HTMLElement;
-  if (!el.closest("#settings-play, #settings-cards, #settings-connection") || !document.querySelector("#settings-form")) return;
+  if ((el as HTMLInputElement).name === "deal-token" || (el as HTMLInputElement).name === "deal-code") return;
+  if (!el.closest("#settings-play, #settings-cards, #settings-connection, #settings-deals") || !document.querySelector("#settings-form")) return;
   void autosaveSettings();
 });
 // Имя, уже введённое в поле (выбор комнаты или создание стола), но ещё не сохранённое: без этого переключение настроек
@@ -871,6 +1392,10 @@ async function autosaveSettings() {
             deepSleep: window.PreferansAndroid ? d.has("deep-sleep") : appearance.deepSleep,
             ntfyServers: String(d.get("ntfy-servers") || "").trim(),
             defaultRoom: String(d.get("default-room") ?? appearance.defaultRoom ?? ""),
+            dealSaveMode: String(d.get("deal-save-mode") || "all"),
+            dealLimit: Number(d.get("deal-limit") || 0),
+            dealAutoUpload: d.has("deal-auto-upload"),
+            dealServiceURL: String(d.get("deal-service-url") || "").trim(),
           },
         });
       });
@@ -945,7 +1470,7 @@ function showPanel(kind: string, historyView?: View, botSeat?: number) {
   if (kind === "rules") $("#panel-body").innerHTML = rulesForm(v ? v.rules || defaultRules : appearance.tableRules || defaultRules, v?.target || Number(document.querySelector<HTMLInputElement>('#create-form [name="target"]')?.value || appearance.poolTarget || 30), false, true) + rulesHTML;
   if (kind === "settings")
     $("#panel-body").innerHTML =
-      `<div class="settings-tabs" role="tablist" aria-label="${t("web.main.text080")}">${[["play",t("web.main.text078")],["game",t("web.settings.rules")],["cards",t("web.settings.cards_teeth")],["connection",t("web.main.text076")],["ai",t("web.ai.tab")]].map(([id,label]) => `<button type="button" role="tab" id="settings-tab-${id}" data-settings-tab="${id}" aria-controls="settings-${id}" aria-selected="${id === "play"}">${label}</button>`).join("")}</div><form id="settings-form"><section id="settings-play" role="tabpanel" aria-labelledby="settings-tab-play"></section><section id="settings-game" role="tabpanel" aria-labelledby="settings-tab-game" hidden></section><section id="settings-cards" role="tabpanel" aria-labelledby="settings-tab-cards" hidden><h3>${t("web.main.text077")}</h3><div class="deck-options">${decks.map(([id, name]) => `<div class="deck-choice"><label class="deck-option"><input type="radio" name="deck" value="${id}" ${appearance.deck === id ? "checked" : ""}><span class="deck-thumb card" data-deck-thumb="${id}">${face(6, id)}</span><strong>${name}</strong></label><label class="check"><input type="checkbox" name="frame-${id}" ${appearance.cardFrames?.[id] !== false ? "checked" : ""}>${t("web.main.text079")}</label></div>`).join("")}</div><div id="deck-preview" class="deck-preview" aria-label="${t("web.main.text081")}"></div><h3>${t("web.main.text082")}</h3><div class="back-options">${backs.map(([id,name]) => `<label class="deck-option"><input type="radio" name="back" value="${id}" ${(appearance.back || "plaid") === id ? "checked" : ""}><span class="card-back back-preview" data-back="${id}"></span><strong>${name}</strong></label>`).join("")}</div><h3>${t("web.settings.tooth_title")}</h3><div class="tooth-options">${(["shark", "molar"] as const).map(id => `<label class="deck-option tooth-option"><input type="radio" name="tooth" value="${id}" ${(appearance.toothStyle || "shark") === id ? "checked" : ""}><svg class="tooth-thumb" viewBox="-14 -14 28 28" aria-hidden="true"><path d="${toothPath(id)}"/></svg><strong>${t(`web.settings.tooth_${id}`)}</strong></label>`).join("")}</div></section><section id="settings-connection" role="tabpanel" aria-labelledby="settings-tab-connection" hidden><div id="service-block" hidden><h3>${t("web.connection.service_title")}</h3><p class="muted">${t("web.connection.service_help")}</p><label>${t("web.connection.service_mine")}<input id="service-code-mine" readonly spellcheck="false" placeholder="${t("web.connection.service_loading")}"></label><button type="button" id="copy-service-code">${t("web.connection.service_copy")}</button><label>${t("web.connection.service_other")}<input name="room-service-url" spellcheck="false" autocomplete="off" value="${esc(appearance.roomServiceURL || "")}" placeholder="PREF2.…"></label><p class="muted">${t("web.connection.service_other_help")}</p></div><h3>${t("web.voice.path_title")}</h3><label>${t("web.voice.path_label")}<select name="voice-path">${(["auto","webrtc","table"] as VoicePath[]).map(m => `<option value="${m}" ${voice.path === m ? "selected" : ""}>${t(`web.voice.path_${m}`)}</option>`).join("")}</select></label><p class="muted">${t("web.voice.path_help")}</p>${voice.boost.available ? `<h3>${t("web.voice.boost_title")}</h3><label class="check"><input type="checkbox" name="voice-boost" ${voice.boost.on ? "checked" : ""}>${t("web.voice.boost_on")}</label><label>${t("web.voice.boost_level")}: <output id="voice-gain-out">${voice.boost.level}%</output><input type="range" name="voice-gain" min="100" max="400" step="25" value="${voice.boost.level}"></label><p class="muted">${t("web.voice.boost_help")}</p>` : ""}<h3>${t("web.connection.ntfy_title")}</h3><label>${t("web.connection.ntfy_label")}<input name="ntfy-servers" spellcheck="false" autocomplete="off" value="${esc(appearance.ntfyServers || "")}" placeholder="https://ntfy.gc-vps.duckdns.org; https://ntfy.sh"></label><p class="muted">${t("web.connection.ntfy_help")}</p>${window.PreferansAndroid ? `<h3>${t("web.sleep.title")}</h3><label class="check"><input type="checkbox" name="deep-sleep" ${appearance.deepSleep !== false ? "checked" : ""}>${t("web.sleep.deep")}</label><p class="muted">${t("web.sleep.help")}</p>` : ""}<label class="check"><input type="checkbox" name="log-enabled" ${!appearance.logDisabled ? "checked" : ""}>${t("web.main.text088")}</label><p class="muted">${t("web.main.text089")} <code>-c</code> ${t("web.main.text090")} <code>--config</code>.</p><h3>${t("web.update.title")}</h3><label class="check"><input type="checkbox" name="auto-update" ${appearance.autoUpdate !== false ? "checked" : ""}>${t("web.update.auto")}</label><p class="muted">${t("web.update.auto_help")}</p></section><section id="settings-ai" role="tabpanel" aria-labelledby="settings-tab-ai" hidden></section><button class="primary" hidden>${t("web.main.text095")}</button></form>`;
+      `<div class="settings-tabs" role="tablist" aria-label="${t("web.main.text080")}">${[["play",t("web.main.text078")],["game",t("web.settings.rules")],["cards",t("web.settings.cards_teeth")],["connection",t("web.main.text076")],["deals",t("web.deals.settings_title")],["ai",t("web.ai.tab")]].map(([id,label]) => `<button type="button" role="tab" id="settings-tab-${id}" data-settings-tab="${id}" aria-controls="settings-${id}" aria-selected="${id === "play"}">${label}</button>`).join("")}</div><form id="settings-form"><section id="settings-play" role="tabpanel" aria-labelledby="settings-tab-play"></section><section id="settings-game" role="tabpanel" aria-labelledby="settings-tab-game" hidden></section><section id="settings-cards" role="tabpanel" aria-labelledby="settings-tab-cards" hidden><h3>${t("web.main.text077")}</h3><div class="deck-options">${decks.map(([id, name]) => `<div class="deck-choice"><label class="deck-option"><input type="radio" name="deck" value="${id}" ${appearance.deck === id ? "checked" : ""}><span class="deck-thumb card" data-deck-thumb="${id}">${face(6, id)}</span><strong>${name}</strong></label><label class="check"><input type="checkbox" name="frame-${id}" ${appearance.cardFrames?.[id] !== false ? "checked" : ""}>${t("web.main.text079")}</label></div>`).join("")}</div><div id="deck-preview" class="deck-preview" aria-label="${t("web.main.text081")}"></div><h3>${t("web.main.text082")}</h3><div class="back-options">${backs.map(([id,name]) => `<label class="deck-option"><input type="radio" name="back" value="${id}" ${(appearance.back || "plaid") === id ? "checked" : ""}><span class="card-back back-preview" data-back="${id}"></span><strong>${name}</strong></label>`).join("")}</div><h3>${t("web.settings.tooth_title")}</h3><div class="tooth-options">${(["shark", "molar"] as const).map(id => `<label class="deck-option tooth-option"><input type="radio" name="tooth" value="${id}" ${(appearance.toothStyle || "shark") === id ? "checked" : ""}><svg class="tooth-thumb" viewBox="-14 -14 28 28" aria-hidden="true"><path d="${toothPath(id)}"/></svg><strong>${t(`web.settings.tooth_${id}`)}</strong></label>`).join("")}</div></section><section id="settings-connection" role="tabpanel" aria-labelledby="settings-tab-connection" hidden><div id="service-block" hidden><h3>${t("web.connection.service_title")}</h3><p class="muted">${t("web.connection.service_help")}</p><label>${t("web.connection.service_mine")}<input id="service-code-mine" readonly spellcheck="false" placeholder="${t("web.connection.service_loading")}"></label><button type="button" id="copy-service-code">${t("web.connection.service_copy")}</button><label>${t("web.connection.service_other")}<input name="room-service-url" spellcheck="false" autocomplete="off" value="${esc(appearance.roomServiceURL || "")}" placeholder="PREF2.…"></label><p class="muted">${t("web.connection.service_other_help")}</p></div><h3>${t("web.voice.path_title")}</h3><label>${t("web.voice.path_label")}<select name="voice-path">${(["auto","webrtc","table"] as VoicePath[]).map(m => `<option value="${m}" ${voice.path === m ? "selected" : ""}>${t(`web.voice.path_${m}`)}</option>`).join("")}</select></label><p class="muted">${t("web.voice.path_help")}</p>${voice.boost.available ? `<h3>${t("web.voice.boost_title")}</h3><label class="check"><input type="checkbox" name="voice-boost" ${voice.boost.on ? "checked" : ""}>${t("web.voice.boost_on")}</label><label>${t("web.voice.boost_level")}: <output id="voice-gain-out">${voice.boost.level}%</output><input type="range" name="voice-gain" min="100" max="400" step="25" value="${voice.boost.level}"></label><p class="muted">${t("web.voice.boost_help")}</p>` : ""}<h3>${t("web.connection.ntfy_title")}</h3><label>${t("web.connection.ntfy_label")}<input name="ntfy-servers" spellcheck="false" autocomplete="off" value="${esc(appearance.ntfyServers || "")}" placeholder="https://ntfy.gc-vps.duckdns.org; https://ntfy.sh"></label><p class="muted">${t("web.connection.ntfy_help")}</p>${window.PreferansAndroid ? `<h3>${t("web.sleep.title")}</h3><label class="check"><input type="checkbox" name="deep-sleep" ${appearance.deepSleep !== false ? "checked" : ""}>${t("web.sleep.deep")}</label><p class="muted">${t("web.sleep.help")}</p>` : ""}<label class="check"><input type="checkbox" name="log-enabled" ${!appearance.logDisabled ? "checked" : ""}>${t("web.main.text088")}</label><p class="muted">${t("web.main.text089")} <code>-c</code> ${t("web.main.text090")} <code>--config</code>.</p><h3>${t("web.update.title")}</h3><label class="check"><input type="checkbox" name="auto-update" ${appearance.autoUpdate !== false ? "checked" : ""}>${t("web.update.auto")}</label><p class="muted">${t("web.update.auto_help")}</p></section><section id="settings-deals" role="tabpanel" aria-labelledby="settings-tab-deals" hidden><h3>${t("web.deals.save_mode")}</h3><label><select name="deal-save-mode" aria-label="${t("web.deals.save_mode")}">${(["all","manual","off"] as const).map(mode => `<option value="${mode}" ${(appearance.dealSaveMode || "all") === mode ? "selected" : ""}>${t(`web.deals.mode_${mode}`)}</option>`).join("")}</select></label><p class="muted">${t("web.deals.save_mode_help")}</p><div class="settings-inline"><span>${t("web.deals.limit")}</span><input name="deal-limit" type="number" min="0" max="5000" value="${appearance.dealLimit ?? 0}"></div><label class="check"><input type="checkbox" name="deal-auto-upload" ${appearance.dealAutoUpload ? "checked" : ""}>${t("web.deals.auto_upload")}</label><label>${t("web.deals.service_url")}<input name="deal-service-url" spellcheck="false" autocomplete="off" value="${esc(appearance.dealServiceURL || "")}" placeholder="https://…"></label><p class="muted">${t("web.deals.service_help")}</p><h3>${t("web.deals.token")}</h3><label>${t("web.deals.token")}<input name="deal-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="${status.dealTokenSet ? t("web.deals.token_set") : t("web.deals.token_not_set")}"></label><div class="toolbar"><button type="button" data-deal-token-save>${t("web.deals.token_save")}</button><button type="button" data-deal-token-delete>${t("web.deals.token_delete")}</button></div><p class="muted" id="deal-token-status" role="status">${status.dealTokenSet ? t("web.deals.token_set") : t("web.deals.token_not_set")}</p><p class="muted">${t("web.deals.token_help")}</p><h3>${t("web.deals.import_title")}</h3><div class="settings-inline"><input name="deal-code" spellcheck="false" autocomplete="off" placeholder="PREFD1.…"><button type="button" data-deal-import>${t("web.deals.import_button")}</button></div><p class="muted">${t("web.deals.import_help")}</p><div id="deal-code-box" class="deal-code-box" hidden><span>${t("web.deals.code")}</span><code id="deal-code-value"></code><button type="button" data-deal-copy>${t("web.deals.copy_code")}</button></div></section><section id="settings-ai" role="tabpanel" aria-labelledby="settings-tab-ai" hidden></section><button class="primary" hidden>${t("web.main.text095")}</button></form>`;
   if (kind === "settings") {
     if(status.aiEnabled !== false) void aiUI.mount($("#settings-ai"), appearance.updateURL || "",!!appearance.debug);
     else { document.querySelector("#settings-tab-ai")?.remove(); document.querySelector("#settings-ai")?.remove(); }
@@ -1044,6 +1569,7 @@ function showUpdateProgress(s: Status) {
 }
 async function run(fn: () => Promise<void>) {
   if (busy) return;
+  clearReviewHold();
   busy = true;
   document.body.classList.add("busy");
   try {
@@ -1055,6 +1581,7 @@ async function run(fn: () => Promise<void>) {
   } finally {
     busy = false;
     document.body.classList.remove("busy");
+    updateRail();
   }
 }
 async function finishParty() {
@@ -1077,6 +1604,43 @@ function sortHintBy(header: HTMLElement) {
   document.querySelector<HTMLElement>(`#hint-table-box th[data-hint-price="${hintPrice}"]`)?.focus({preventScroll: true});
 }
 document.addEventListener("click", (e) => {
+  const tab = (e.target as HTMLElement).closest<HTMLElement>("[data-app-tab]");
+  if (!tab) return;
+  openAppTab(tab.dataset.appTab === "review" ? "review" : "game");
+});
+document.addEventListener("keydown", (e) => {
+  const tab = (e.target as HTMLElement).closest<HTMLElement>("[data-app-tab]");
+  if (!tab || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  e.preventDefault();
+  openAppTab(tab.dataset.appTab === "review" ? "game" : "review");
+  document.querySelector<HTMLElement>('[data-app-tab][aria-selected="true"]')?.focus();
+});
+function openAppTab(tab: "game" | "review") {
+  if (tab === "review") {
+    if (appTab === "review" && dealReview) {
+      dealPool = dealReview.deal.table || "";
+      dealReview = null;
+      dealHint = null;
+      dealHintBusy = false;
+      dealHintSeat = null;
+      dealSeatPicker = false;
+      dealSeatPickerFromReview = false;
+    }
+    appTab = "review";
+    render();
+    void loadReviewDeals();
+    return;
+  }
+  appTab = "game";
+  dealReview = null;
+  dealHint = null;
+  dealHintBusy = false;
+  dealHintSeat = null;
+  dealSeatPicker = false;
+  dealSeatPickerFromReview = false;
+  render();
+}
+document.addEventListener("click", (e) => {
   const header = (e.target as HTMLElement).closest<HTMLElement>("th[data-hint-price]");
   if (header) sortHintBy(header);
 });
@@ -1089,6 +1653,14 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("click", (e) => {
+  const seatTarget = (e.target as HTMLElement).closest<HTMLElement>("[data-deal-seat]");
+  if (seatTarget && appTab === "review" && dealReview) {
+    dealHintSeat = Number(seatTarget.dataset.dealSeat);
+    dealHint = null;
+    dealHintBusy = false;
+    render();
+    return;
+  }
   const b = (e.target as HTMLElement).closest<HTMLElement>("button,a");
   if (!b) return;
   if (b instanceof HTMLButtonElement && b.disabled) return;
@@ -1102,7 +1674,7 @@ document.addEventListener("click", (e) => {
   if (b.dataset.debugBots !== undefined) {
     void run(async () => {
       const v=status.view!;
-      await rpc("command",{command:{id:crypto.randomUUID(),seat:v.seat,revision:v.revision,action:"debug-bots",debugBots:b.dataset.debugBots}});
+      await rpc("command",{command:{id:crypto.randomUUID(),seat:v.seat,revision:v.revision,round:v.round,action:"debug-bots",debugBots:b.dataset.debugBots}});
       $<HTMLDialogElement>("#panel").close();
     });
     return;
@@ -1205,7 +1777,7 @@ document.addEventListener("click", (e) => {
       if (action === "claim") { openClaim(); return; }
       if (action === "submit-claim") {
         if (!v.actions.includes("claim")) throw Error(t("web.main.text017"));
-        await rpc("command", {command:{id:crypto.randomUUID(),seat:v.seat,revision:v.revision,action:"claim",tricks:Number($<HTMLSelectElement>("#claim-tricks").value)}});
+        await rpc("command", {command:{id:crypto.randomUUID(),seat:v.seat,revision:v.revision,round:v.round,action:"claim",tricks:Number($<HTMLSelectElement>("#claim-tricks").value)}});
         $<HTMLDialogElement>("#panel").close();
         return;
       }
@@ -1253,6 +1825,207 @@ document.addEventListener("click", (e) => {
       selected = [];
       if (currentPanel === "contract") $<HTMLDialogElement>("#panel").close();
     });
+  if (b.dataset.dealSave !== undefined) {
+    void run(async () => {
+      await rpc("deal-save");
+      notice(t("web.deals.saved"));
+    });
+    return;
+  }
+  if (b.dataset.dealReview) {
+    const id = b.dataset.dealReview;
+    void run(async () => {
+      dealStep = 0;
+      dealHint = null;
+      dealHintBusy = false;
+      dealHintSeat = null;
+      dealSeatPickerFromReview = false;
+      const review = await rpc<DealReview>("deal-review", {id});
+      dealReview = review;
+      dealSeatPicker = !review.matched && dealReviewPlayers(review).length > 0;
+      const panel = document.querySelector<HTMLDialogElement>("#panel");
+      if (panel?.open) panel.close();
+      appTab = "review";
+      render();
+    });
+    return;
+  }
+  if (b.dataset.dealListRefresh !== undefined) {
+    void loadReviewDeals();
+    return;
+  }
+  if (b.dataset.dealPool !== undefined) {
+    dealPool = b.dataset.dealPool;
+    render();
+    return;
+  }
+  if (b.dataset.dealPoolBack !== undefined) {
+    dealPool = null;
+    render();
+    return;
+  }
+  if (b.dataset.dealPublish) {
+    const id = b.dataset.dealPublish;
+    void run(async () => {
+      const result = await rpc<{id: string; code: string}>("deal-publish", {id});
+      await reloadDealLists();
+      const box = document.querySelector<HTMLElement>("#deal-code-box");
+      const value = document.querySelector<HTMLElement>("#deal-code-value");
+      if (box && value) {
+        value.textContent = result.code;
+        value.dataset.code = result.code;
+        box.hidden = false;
+      }
+      notice(t("web.deals.published"));
+    });
+    return;
+  }
+  if (b.dataset.dealCopyCode !== undefined) {
+    void navigator.clipboard?.writeText(b.dataset.dealCopyCode).then(() => notice(t("web.deals.copied")));
+    return;
+  }
+  if (b.dataset.dealCopy !== undefined) {
+    const code = document.querySelector<HTMLElement>("#deal-code-value")?.dataset.code || "";
+    if (code) void navigator.clipboard?.writeText(code).then(() => notice(t("web.deals.copied")));
+    return;
+  }
+  if (b.dataset.dealDelete) {
+    void run(async () => {
+      await rpc("deal-delete", {id: b.dataset.dealDelete});
+      await reloadDealLists();
+      notice(t("web.deals.deleted"));
+    });
+    return;
+  }
+  if (b.dataset.dealStep !== undefined && dealReview) {
+    const from = dealStep;
+    dealStep = Math.max(0, Math.min(dealReview.steps.length - 1, dealStep + Number(b.dataset.dealStep)));
+    dealHint = null;
+    dealHintBusy = false;
+    render();
+    if (dealStep > from && Number(b.dataset.dealStep) > 0) scheduleReviewHold(dealReview, dealStep);
+    return;
+  }
+  if (b.dataset.dealStepTo !== undefined && dealReview) {
+    const from = dealStep;
+    dealStep = Math.max(0, Math.min(dealReview.steps.length - 1, Number(b.dataset.dealStepTo)));
+    dealHint = null;
+    dealHintBusy = false;
+    render();
+    if (dealStep > from) scheduleReviewHold(dealReview, dealStep);
+    return;
+  }
+  if (b.dataset.dealReviewClose !== undefined) {
+    dealPool = dealReview?.deal.table || "";
+    dealReview = null;
+    dealHint = null;
+    dealHintBusy = false;
+    dealHintSeat = null;
+    dealSeatPicker = false;
+    dealSeatPickerFromReview = false;
+    appTab = "review";
+    render();
+    void loadReviewDeals();
+    return;
+  }
+  if (b.dataset.dealSeatChange !== undefined && dealReview) {
+    dealSeatPicker = true;
+    dealSeatPickerFromReview = true;
+    render();
+    return;
+  }
+  if (b.dataset.dealMainSeat !== undefined && dealReview) {
+    const id = dealReview.deal.id;
+    const seat = Number(b.dataset.dealMainSeat);
+    const keepStep = dealStep;
+    void run(async () => {
+      const review = await rpc<DealReview>("deal-review", {id, reviewSeat: seat});
+      dealReview = review;
+      dealStep = Math.max(0, Math.min(keepStep, Math.max(0, review.steps.length - 1)));
+      dealHint = null;
+      dealHintBusy = false;
+      dealHintSeat = null;
+      dealSeatPicker = false;
+      dealSeatPickerFromReview = false;
+      appTab = "review";
+      render();
+    });
+    return;
+  }
+  if (b.dataset.dealSeatCancel !== undefined && dealReview) {
+    dealSeatPicker = false;
+    dealSeatPickerFromReview = false;
+    dealHint = null;
+    dealHintBusy = false;
+    render();
+    return;
+  }
+  if (b.dataset.dealHint !== undefined && dealReview) {
+    const review = dealReview;
+    const step = dealStep;
+    const eventIndex = review.steps[step]?.eventIndex ?? step;
+    dealHint = null;
+    dealHintBusy = true;
+    paintDealHint();
+    void (async () => {
+      try {
+        const hint = await rpc<DealHint>("deal-hint", {id: review.deal.id, step: eventIndex});
+        if (dealReview === review && dealStep === step) dealHint = hint;
+      } catch (e) {
+        notice(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (dealReview === review && dealStep === step) {
+          dealHintBusy = false;
+          paintDealHint();
+        }
+      }
+    })();
+    return;
+  }
+  if (b.dataset.dealTokenSave !== undefined) {
+    const input = document.querySelector<HTMLInputElement>('#settings-deals [name="deal-token"]');
+    const secret = input?.value.trim() || "";
+    if (!secret) {
+      notice(t("web.deals.token_not_set"));
+      return;
+    }
+    void run(async () => {
+      await rpc("deal-token-save", {secret});
+      if (input) input.value = "";
+      const st = await rpc<Status>("status");
+      status.dealTokenSet = st.dealTokenSet;
+      updateDealTokenStatus();
+      notice(t("web.deals.token_saved"));
+    });
+    return;
+  }
+  if (b.dataset.dealTokenDelete !== undefined) {
+    const input = document.querySelector<HTMLInputElement>('#settings-deals [name="deal-token"]');
+    void run(async () => {
+      await rpc("deal-token-save", {secret: ""});
+      if (input) input.value = "";
+      const st = await rpc<Status>("status");
+      status.dealTokenSet = st.dealTokenSet;
+      updateDealTokenStatus();
+      notice(t("web.deals.token_deleted"));
+    });
+    return;
+  }
+  if (b.dataset.dealImport !== undefined) {
+    const input = document.querySelector<HTMLInputElement>('#settings-deals [name="deal-code"]');
+    const code = input?.value.trim() || "";
+    if (!code) {
+      notice(t("web.deals.import_label"));
+      return;
+    }
+    void run(async () => {
+      await rpc("deal-import", {code});
+      if (input) input.value = "";
+      await reloadDealLists();
+      notice(t("web.deals.imported"));
+    });
+    return;
+  }
   if (b.id === "delete-save")
     void run(async () => {
       const id = $<HTMLSelectElement>("#saved-party")?.value;
@@ -1304,7 +2077,7 @@ document.addEventListener("submit", (e) => {
       const tableRules = editable ? readRules(d) : appearance.tableRules;
       const target = Number(d.get('rule-target'));
       if (editable && status.view && (JSON.stringify(tableRules)!==JSON.stringify(status.view.rules || defaultRules) || target!==status.view.target)) {
-        await rpc('command', {command:{id:crypto.randomUUID(),revision:status.view.revision,action:'rules',rules:tableRules,target}});
+        await rpc('command', {command:{id:crypto.randomUUID(),revision:status.view.revision,round:status.view.round,action:'rules',rules:tableRules,target}});
       }
       await saveTypedName();
       await rpc("appearance", {
@@ -1334,6 +2107,10 @@ document.addEventListener("submit", (e) => {
           deepSleep: window.PreferansAndroid ? d.has("deep-sleep") : appearance.deepSleep,
           ntfyServers: String(d.get("ntfy-servers") || "").trim(),
           defaultRoom: String(d.get('default-room') ?? appearance.defaultRoom ?? ''),
+          dealSaveMode: String(d.get("deal-save-mode") || "all"),
+          dealLimit: Number(d.get("deal-limit") || 0),
+          dealAutoUpload: d.has("deal-auto-upload"),
+          dealServiceURL: String(d.get("deal-service-url") || "").trim(),
         },
       });
       if (editable && !status.view) {
@@ -1505,13 +2282,13 @@ async function refreshState() {
 
 const cancelCardDrag = cardDrag(() => {
   const v=status.view;
-  return {key:`${v?.id}/${v?.revision}`,mode:v?.stage || "",enabled:!!v && !busy && !status.paused && !$<HTMLDialogElement>("#panel").open && ((v.actions || []).includes("play") || ((v.actions || []).includes("declare") && !talonThrown(v)))};
+  return {key:`${v?.id}/${v?.revision}`,mode:v?.stage || "",enabled:!!v && appTab==="game" && !busy && !status.paused && !$<HTMLDialogElement>("#panel").open && ((v.actions || []).includes("play") || ((v.actions || []).includes("declare") && !talonThrown(v)))};
 }, async (c,from,to) => {
   const v=status.view;
   if (!v || busy || status.paused) return false;
   if (v.stage==="play" && from==="hand" && to==="table" && (v.actions || []).includes("play") && (v.legal || []).includes(c)) {
     let accepted=false;
-    await run(async()=>{await rpc("command",{command:{id:crypto.randomUUID(),seat:v.seat,revision:v.revision,action:"play",cards:[c]}}); accepted=true;});
+    await run(async()=>{await rpc("command",{command:{id:crypto.randomUUID(),seat:v.seat,revision:v.revision,round:v.round,action:"play",cards:[c]}}); accepted=true;});
     return accepted;
   } else if(v.stage==="discard" && !talonThrown(v) && (v.actions || []).includes("declare")) {
     if(from==="hand" && to==="discard" && v.hand.includes(c) && !selected.includes(c) && selected.length<2) selected.push(c);

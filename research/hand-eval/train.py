@@ -100,7 +100,12 @@ def features(hand, trump):
 
 
 def load(paths, limit_deals=0):
-    """Returns features, targets and the deal index of every sample."""
+    """Returns features, targets and the deal index of every sample.
+
+    Two row formats are accepted. A `botlab gen` row carries the double-dummy
+    tricks under all five trumps for every seat. A `botlab deals label` row
+    carries the tricks an active seat actually took in the recorded contract
+    under its single trump (`trump` + `taken`), one hand per seat."""
     xs, ys, deals = [], [], []
     deal = 0
     stop = limit_deals > 0
@@ -113,6 +118,19 @@ def load(paths, limit_deals=0):
                 if stop and deal >= limit_deals:
                     break
                 row = json.loads(line)
+                if "trump" in row:
+                    trump = int(row["trump"])
+                    taken = row.get("taken", [])
+                    for at, hand in enumerate(row.get("hands", [])):
+                        if len(hand) != 10 or at >= len(taken):
+                            continue
+                        xs.append(features(hand, trump))
+                        ys.append(float(taken[at]))
+                        deals.append(deal)
+                    deal += 1
+                    continue
+                if "tricks" not in row:
+                    continue
                 hands, seats, tricks = row["hands"], row["seats"], row["tricks"]
                 for trump in range(5):
                     for at, seat in enumerate(seats):

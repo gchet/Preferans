@@ -661,7 +661,7 @@ test('AI review settings persist and dialogue holds the decision until Continue'
   await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
   await expect(page.locator('[data-ai-review]')).toBeDisabled();
   await expect(page.locator('[data-ai-language]')).toHaveValue('ru');
-  await page.getByRole('tab',{name:'Игра',exact:true}).click();
+  await page.locator('[data-settings-tab="play"]').click();
   await page.locator('[name="debug-auction"]').check();
   await page.locator('[name="debug-play"]').check();
   await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
@@ -1564,6 +1564,563 @@ test('rooms: directory, lobby, voice controls and default room',async({page})=>{
   await page.locator('[data-room-action="exit"]').click();
   await expect(page.locator('#room-picker')).toBeVisible();
 });
+
+test('deal settings autosave and do not show saved deals', async ({page}) => {
+  const endpoint=new URL('/api',url).href;
+  const headers={'X-Preferans-Token':new URL(url).hash.slice(1)};
+  let dealListCalls=0;
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list'){
+      dealListCalls++;
+      return route.fulfill({json:{data:[]}});
+    }
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'Раздачи',exact:true}).click();
+  await expect(page.locator('#settings-deals')).toBeVisible();
+  await expect(page.locator('#settings-form > button.primary')).toBeHidden();
+  await expect(page.locator('#settings-deals')).not.toContainText('Сохранённые раздачи');
+  await expect(page.locator('#deal-list')).toHaveCount(0);
+  expect(dealListCalls).toBe(0);
+
+  await page.locator('[name="deal-save-mode"]').selectOption('manual');
+  await page.locator('[name="deal-limit"]').fill('25');
+  await page.locator('[name="deal-auto-upload"]').check();
+  await page.locator('[name="deal-service-url"]').fill('https://deals.example.test');
+  await page.locator('[name="deal-service-url"]').press('Tab');
+  await expect.poll(async()=>{
+    const response=await page.request.post(endpoint,{headers,data:{action:'status'}});
+    const s=(await response.json()).data.appearance;
+    return [s.dealSaveMode,s.dealLimit,s.dealAutoUpload,s.dealServiceURL];
+  }).toEqual(['manual',25,true,'https://deals.example.test']);
+  await expect(page.locator('body')).not.toHaveClass(/\bbusy\b/);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'Раздачи',exact:true}).click();
+  await expect(page.locator('[name="deal-save-mode"]')).toHaveValue('manual');
+  await expect(page.locator('[name="deal-limit"]')).toHaveValue('25');
+  await expect(page.locator('[name="deal-auto-upload"]')).toBeChecked();
+  await expect(page.locator('[name="deal-service-url"]')).toHaveValue('https://deals.example.test');
+  await expect(page.locator('#deal-list')).toHaveCount(0);
+});
+
+test('host can save a finished deal from the round summary in manual mode', async ({page}) => {
+  test.setTimeout(60000);
+  const endpoint=new URL('/api',url).href;
+  const headers={'X-Preferans-Token':new URL(url).hash.slice(1)};
+  const initial=(await (await page.request.post(endpoint,{headers,data:{action:'status'}})).json()).data;
+  await page.request.post(endpoint,{headers,data:{action:'appearance',appearance:{...initial.appearance,dealSaveMode:'manual'}}});
+  await page.goto(url);
+  await page.locator('#create-form [name=bots]').check();
+  await clickIdle(page, page.getByRole('button',{name:'Создать стол →'}));
+  await expect(page.locator('.center.lobby')).toBeVisible();
+  let saved=0;
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-save'){
+      saved++;
+      return route.fulfill({json:{data:{id:'deal-1',table:'t',round:1,names:['A','B','C'],complete:true,events:5}}});
+    }
+    if(q.action!=='status')return route.fallback();
+    const response=await route.fetch(),body=await response.json();
+    Object.assign(body.data,{host:true});
+    Object.assign(body.data.view,{stage:'finished',round:1,revision:998,actions:[],results:[0,0,0],history:[{round:1,label:'6♠',pool:[0,0,0],mountain:[0,0,0],whists:[[0,0,0],[0,0,0],[0,0,0]]}]});
+    await route.fulfill({response,json:body});
+  });
+  const summary=page.locator('.round-summary');
+  await expect(summary).toBeVisible();
+  const save=summary.locator('[data-deal-save]');
+  await expect(save).toHaveText('Сохранить раздачу');
+  await save.click();
+  await expect.poll(()=>saved).toBe(1);
+  await expect(page.locator('#notice')).toContainText('Раздача сохранена');
+  await expect(summary).toBeVisible();
+});
+
+test('deal service settings save token, publish code and import by code', async ({page}) => {
+  const endpoint=new URL('/api',url).href;
+  const headers={'X-Preferans-Token':new URL(url).hash.slice(1)};
+  let tokenSet=false;
+  const savedSecrets:string[]=[];
+  const imported:string[]=[];
+  let deals=[{id:'deal-a',round:3,names:['Гена','Бот 1','Бот 2'],createdAt:1700000000000,finishedAt:1700000100000,complete:true,events:12,code:''}];
+  const published='PREFD1.deal-a.KEYKEYKEYKEYKEYKEYKEYKEYKEYKEYKEYKEYKEYKEYKEY';
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list')return route.fulfill({json:{data:deals}});
+    if(q.action==='deal-token-save'){
+      savedSecrets.push(q.secret);
+      tokenSet=!!q.secret;
+      return route.fulfill({json:{data:null}});
+    }
+    if(q.action==='deal-publish'){
+      deals=deals.map(d=>d.id===q.id?{...d,code:published}:d);
+      return route.fulfill({json:{data:{id:q.id,code:published}}});
+    }
+    if(q.action==='deal-import'){
+      imported.push(q.code);
+      if(!deals.some(d=>d.id==='deal-imported')){
+        deals=[{id:'deal-imported',round:1,names:['Импорт'],complete:true,events:4,code:q.code},...deals];
+      }
+      return route.fulfill({json:{data:deals[0]}});
+    }
+    if(q.action!=='status')return route.fallback();
+    const response=await route.fetch(),body=await response.json();
+    body.data.dealTokenSet=tokenSet;
+    await route.fulfill({response,json:body});
+  });
+  await page.goto(url);
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'Раздачи',exact:true}).click();
+  const status=page.locator('#deal-token-status');
+  await expect(status).toHaveText('Токен не задан');
+  await page.locator('[name="deal-token"]').fill('secret-token');
+  await page.locator('[data-deal-token-save]').click();
+  await expect(status).toHaveText('Токен сохранён');
+  await expect.poll(()=>savedSecrets).toEqual(['secret-token']);
+  await expect(page.locator('[name="deal-token"]')).toHaveValue('');
+  await page.locator('[data-deal-token-delete]').click();
+  await expect(status).toHaveText('Токен не задан');
+  await expect.poll(()=>savedSecrets).toEqual(['secret-token','']);
+
+  await page.locator('[name="deal-code"]').fill(published);
+  await page.locator('[data-deal-import]').click();
+  await expect.poll(()=>imported).toEqual([published]);
+  await expect(page.locator('#notice')).toContainText('Раздача загружена');
+
+  await page.keyboard.press('Escape');
+  await page.locator('.app-rail').getByRole('tab',{name:'Разбор',exact:true}).click();
+  await expect(page.locator('.review-home h1')).toHaveText('Пули');
+  await page.locator('[data-deal-pool=""]').click();
+  await expect(page.locator('.review-deal-list .deal-review-item')).toHaveCount(2);
+  await page.locator('[data-deal-publish="deal-a"]').click();
+  const item=page.locator('.review-deal-list .deal-review-item').filter({has:page.locator('[data-deal-publish="deal-a"]')});
+  await expect(item).toContainText(published);
+  await expect(page.locator('#notice')).toContainText('Код для просмотра на другом устройстве готов');
+  await item.locator('[data-deal-copy-code]').click();
+  await expect(page.locator('#notice')).toContainText('Код скопирован');
+});
+
+test('deal review opens from the left rail, shows pools and deals, steps on the table and shows a player next move', async ({page}) => {
+  const hands=(prefix:number)=>[0,1,2,3,4,5,6,7,8,9].map(i=>i+prefix);
+  const players=(a:number[]=hands(0),b:number[]=hands(8),c:number[]=hands(16))=>[
+    {name:'Аня',bot:false,ready:true,count:a.length,cards:a},
+    {name:'Боб',bot:true,ready:true,count:b.length,cards:b},
+    {name:'Вика',bot:true,ready:true,count:c.length,cards:c},
+  ];
+  const base={
+    id:'r',version:'1',revision:1,stage:'auction',dealer:1,declarer:0,actor:0,turn:0,allPass:false,round:1,target:30,
+    contract:null,bid:{level:6,suit:1,misere:false},taken:[0,0,0],pool:[0,0,0],mountain:[0,0,0],whists:[[0,0,0],[0,0,0],[0,0,0]],results:[0,0,0],
+    history:[],defence:[0,0,0],passed:[false,false,false],passStreak:0,passPrice:0,halfSeat:-1,trick:[],trickNo:0,lastTrick:[],
+    hand:hands(0),actions:['pass','bid','half','whist'],legal:[],contracts:[],rules:{tenCheck:true},players:players(),
+  };
+  const view=(seat:number,extra:any={})=>{
+    const p=extra.players || players();
+    return {...base,...extra,seat,hand:extra.hand ?? p[seat].cards,players:p};
+  };
+  const finalView=view(0,{stage:'round',contract:{level:6,suit:1,misere:false},taken:[8,1,1],pool:[2,0,0],lastTrick:[{seat:0,card:3}],players:players([],[],[])});
+  const step1=view(0,{stage:'play',contract:{level:6,suit:1,misere:false},trick:[{seat:0,card:0}],players:players(hands(0).slice(1))});
+  const step2=view(0,{stage:'play',contract:{level:6,suit:1,misere:false},trick:[{seat:0,card:0},{seat:1,card:8}],players:players(hands(0).slice(1),hands(8).slice(1))});
+  const review={deal:{id:'deal-r',round:2,names:['Аня','Боб','Вика'],complete:true,events:3},seat:0,matched:true,players:[
+    {seat:0,name:'Аня'},
+    {seat:1,name:'Боб',bot:true},
+    {seat:2,name:'Вика',bot:true},
+  ],steps:[
+    {index:0,event:{id:'e1',round:1,seat:0,action:'bid',contract:{level:6,suit:1,misere:false},source:'human'},view:view(0)},
+    {index:1,event:{id:'e2',round:1,seat:1,action:'pass',source:'local-bot',search:{samples:50,nodes:800,elapsedMs:12}},view:step1},
+    {index:2,event:{id:'e3',round:1,seat:2,action:'whist',source:'ai-model',model:'deepseek',why:'Сильная карта в червах',search:{samples:10,nodes:100,elapsedMs:5}},view:step2},
+    {index:3,final:true,view:finalView},
+  ]};
+  const hinted:number[]=[];
+  const deals=[{...review.deal},{id:'deal-other',table:'table-x',tableName:'Дача',round:1,names:['Гена','Бот 1','Бот 2'],createdAt:1700000000000,complete:true,events:1}];
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list')return route.fulfill({json:{data:deals}});
+    if(q.action==='deal-review')return route.fulfill({json:{data:review}});
+    if(q.action==='deal-hint'){
+      hinted.push(q.step);
+      return route.fulfill({json:{data:{step:q.step,event:review.steps[q.step].event,command:{action:'bid',contract:{level:6,suit:1,misere:false}},source:'local-bot',search:{samples:120,nodes:3000,elapsedMs:42},matches:true}}});
+    }
+    return route.fallback();
+  });
+  const rail = page.locator('.app-rail');
+  const reviewRail = page.locator('#rail-review');
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.__reviewFlights = 0;
+    const original = Element.prototype.animate;
+    Element.prototype.animate = function(this: Element, ...args: any[]) {
+      if (document.body?.classList.contains('reviewing')) w.__reviewFlights++;
+      return (original as any).apply(this, args);
+    } as any;
+  });
+  await page.goto(url);
+  await expect(rail.getByRole('tab',{name:'Игра',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(reviewRail).toBeHidden();
+  await rail.getByRole('tab',{name:'Разбор',exact:true}).click();
+  await expect(rail.getByRole('tab',{name:'Разбор',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(page.locator('.review-home h1')).toHaveText('Пули');
+  await expect(page.locator('[data-deal-pool]')).toHaveCount(2);
+  await expect(page.locator('[data-deal-pool="table-x"]')).toContainText('Стол Дача');
+  await expect(page.locator('[data-deal-pool="table-x"]')).toContainText(/1 · \d{2}\.\d{2}\.2023, \d{2}:\d{2}/);
+  await expect(page.locator('[data-deal-pool="table-x"]')).not.toContainText('table-x');
+  await page.locator('[data-deal-pool="table-x"]').click();
+  await expect(page.locator('.review-list-head')).toContainText('Стол Дача');
+  await expect(page.locator('.review-list-head small')).toContainText(/\d{2}\.\d{2}\.2023, \d{2}:\d{2}/);
+  await page.locator('[data-deal-pool-back]').click();
+  await expect(page.locator('.review-home h1')).toHaveText('Пули');
+  await page.locator('[data-deal-pool=""]').click();
+  await expect(page.locator('.review-home h1')).toHaveText('Раздачи');
+  await expect(page.locator('.review-list-head')).toContainText('Без пули');
+  await page.locator('[data-deal-review="deal-r"]').click();
+
+  await expect(page.locator('body')).toHaveClass(/at-table/);
+  await expect(page.locator('body')).toHaveClass(/reviewing/);
+  await expect(page.locator('#panel')).not.toHaveAttribute('open','');
+  await expect(page.locator('.deal-position')).toHaveText('Ход 1 из 3');
+  await expect(page.locator('.review-context')).toContainText('Аня · Боб · Вика');
+  await expect(page.locator('.deal-main-seat')).toContainText('Основной: Аня');
+  await expect(page.locator('.player-cards[data-deal-seat="0"]')).toHaveCount(0);
+  await expect(page.locator('.player-cards[data-deal-seat="1"] .card')).toHaveCount(10);
+  await expect(page.locator('.hand-area [data-deal-seat="0"] .card')).toHaveCount(10);
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Аня');
+  await expect(page.locator('#pause-game')).toHaveCount(0);
+  await expect(page.locator('#finish-party-topbar')).toBeHidden();
+  // Back / Forward / Bot hint live in the left rail below the tabs, not on the table.
+  await expect(reviewRail).toBeVisible();
+  await expect(reviewRail.locator('.rail-control')).toHaveCount(3);
+  await expect(reviewRail.locator('[data-deal-step="-1"]')).toBeDisabled();
+  await expect(reviewRail.locator('[data-deal-step="1"]')).toBeEnabled();
+  await expect(reviewRail.locator('[data-deal-hint]')).toBeVisible();
+  const tabBox = (await rail.locator('[data-app-tab="review"]').boundingBox())!;
+  const navBox = (await reviewRail.locator('[data-deal-step="1"]').boundingBox())!;
+  expect(navBox.y).toBeGreaterThan(tabBox.y + tabBox.height);
+
+  await page.locator('[data-deal-hint]').click();
+  await expect(page.locator('#deal-hint-box')).toContainText('Рекомендуемый ход');
+  await expect(page.locator('#deal-hint-box')).toContainText('Локальный бот');
+  await expect(page.locator('#deal-hint-box')).toContainText('выборок 120');
+  await expect(page.locator('#deal-hint-box')).toContainText('Совпадает с записанным выбором');
+  await expect.poll(()=>hinted).toEqual([0]);
+
+  // Choosing a player's card shows their next recorded move and the reason when present.
+  await page.locator('.player-cards[data-deal-seat="1"] .card').last().click();
+  const next=page.locator('[data-deal-next]');
+  await expect(page.locator('#deal-hint-box')).toBeEmpty();
+  await expect(next).toContainText('Боб');
+  await expect(next).toContainText('Пас');
+  await expect(next).toContainText('Локальный бот');
+  await expect(next).toContainText('выборок 50');
+  await expect(next.locator('[data-deal-step-to]')).toHaveText('К ходу 2');
+  await next.locator('[data-deal-step-to]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 2 из 3');
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Аня');
+  await expect(page.locator('.hand-area [data-deal-seat="0"] .card')).toHaveCount(9);
+  await expect(page.locator('.player-cards[data-deal-seat="1"] .card')).toHaveCount(10);
+  await expect(next).toContainText('Пас');
+  await expect(next.locator('[data-deal-step-to]')).toHaveCount(0);
+  // Moving to the next step flies cards across the table like live play.
+  await expect.poll(()=>page.evaluate(()=>(window as any).__reviewFlights)).toBeGreaterThan(0);
+
+  await page.locator('.player-cards[data-deal-seat="2"] .card').last().click();
+  await expect(next).toContainText('Вика');
+  await expect(next).toContainText('Вист');
+  await expect(next).toContainText('ИИ-модель');
+  await expect(next).toContainText('deepseek');
+  await expect(next).toContainText('Сильная карта в червах');
+  await expect(next.locator('[data-deal-step-to]')).toHaveText('К ходу 3');
+  await next.locator('[data-deal-step-to]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3');
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Аня');
+  await expect(next).toContainText('Сильная карта в червах');
+  await expect(next.locator('[data-deal-step-to]')).toHaveCount(0);
+
+  await reviewRail.locator('[data-deal-hint]').click();
+  await expect(page.locator('#deal-hint-box')).toContainText('Рекомендуемый ход');
+  await expect.poll(()=>hinted).toEqual([0,2]);
+  const beforeFinal = await page.evaluate(()=>(window as any).__reviewFlights);
+  await reviewRail.locator('[data-deal-step="1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Итог раздачи');
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Аня');
+  // The hint stays in place and only becomes disabled when there is no move.
+  await expect(reviewRail.locator('[data-deal-hint]')).toBeVisible();
+  await expect(reviewRail.locator('[data-deal-hint]')).toBeDisabled();
+  await expect(reviewRail.locator('[data-deal-step="-1"]')).toBeVisible();
+  await expect(reviewRail.locator('[data-deal-step="-1"]')).toBeEnabled();
+  await expect(reviewRail.locator('[data-deal-step="1"]')).toBeVisible();
+  await expect(reviewRail.locator('[data-deal-step="1"]')).toBeDisabled();
+  const finalNavBox = (await reviewRail.locator('[data-deal-step="1"]').boundingBox())!;
+  expect(finalNavBox.x).toBeCloseTo(navBox.x, 1);
+  expect(finalNavBox.y).toBeCloseTo(navBox.y, 1);
+  expect(finalNavBox.width).toBeCloseTo(navBox.width, 1);
+  expect(finalNavBox.height).toBeCloseTo(navBox.height, 1);
+  await expect(page.locator('.round-summary')).toHaveCount(0);
+  await expect(page.locator('.last-trick-button')).toBeVisible();
+  await expect(next).toContainText('больше нет записанных ходов');
+  await expect.poll(()=>page.evaluate(()=>(window as any).__reviewFlights)).toBeGreaterThan(beforeFinal);
+  await reviewRail.locator('[data-deal-step="-1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3');
+
+  await page.locator('[data-deal-review-close]').click();
+  await expect(page.locator('body')).not.toHaveClass(/at-table|reviewing/);
+  await expect(reviewRail).toBeHidden();
+  await expect(page.locator('.review-home h1')).toHaveText('Раздачи');
+  await expect(page.locator('[data-deal-review="deal-r"]')).toBeVisible();
+  await page.locator('[data-deal-pool-back]').click();
+  await expect(page.locator('.review-home h1')).toHaveText('Пули');
+  await rail.getByRole('tab',{name:'Игра',exact:true}).click();
+  await expect(rail.getByRole('tab',{name:'Игра',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(page.locator('#create-form')).toBeVisible();
+  await expect(page.locator('body')).not.toHaveClass(/at-table|reviewing/);
+
+  // Saved deals live in Review only; settings do not render the list.
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'Раздачи',exact:true}).click();
+  await expect(page.locator('#settings-deals')).toBeVisible();
+  await expect(page.locator('#deal-list')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await rail.getByRole('tab',{name:'Разбор',exact:true}).click();
+  await expect(page.locator('.review-home h1')).toHaveText('Пули');
+  await page.locator('[data-deal-pool=""]').click();
+  await expect(page.locator('[data-deal-review="deal-r"]')).toBeVisible();
+});
+
+test('deal review holds a completed trick for two seconds and Back returns the cards from the final step', async ({page}) => {
+  const hand=(first:number)=>Array.from({length:10},(_,i)=>first+i);
+  const players=(a=hand(0),b=hand(10),c=hand(20))=>[
+    {name:'Аня',bot:false,ready:true,count:a.length,cards:a},
+    {name:'Боб',bot:true,ready:true,count:b.length,cards:b},
+    {name:'Вика',bot:true,ready:true,count:c.length,cards:c},
+  ];
+  const contract={level:6,suit:1,misere:false};
+  const base={
+    id:'t',version:'1',revision:1,stage:'play',dealer:1,declarer:0,actor:0,turn:0,allPass:false,round:1,target:30,
+    contract,bid:contract,taken:[0,0,0],pool:[0,0,0],mountain:[0,0,0],whists:[[0,0,0],[0,0,0],[0,0,0]],results:[0,0,0],
+    history:[],defence:[0,0,0],passed:[false,false,false],passStreak:0,passPrice:0,halfSeat:-1,trick:[],trickNo:0,lastTrick:[],
+    hand:hand(0),actions:[],legal:[],contracts:[],rules:{tenCheck:true},players:players(),winner:-1,
+  };
+  const view=(extra:any={})=>{
+    const p=extra.players || players();
+    return {...base,...extra,seat:0,hand:extra.hand ?? p[0].cards,players:p};
+  };
+  const played=[{seat:0,card:0},{seat:1,card:10},{seat:2,card:20}];
+  const step0=view();
+  const step1=view({trick:played.slice(0,1),turn:1,actor:1,players:players(hand(1).slice(0,9),hand(10),hand(20))});
+  const step2=view({trick:played.slice(0,2),turn:2,actor:2,players:players(hand(1).slice(0,9),hand(11).slice(0,9),hand(20))});
+  const trick=view({stage:'trick',trick:played,winner:1,taken:[0,1,0],players:players(hand(1).slice(0,9),hand(11).slice(0,9),hand(21).slice(0,9))});
+  const finalView=view({stage:'round',trick:[],lastTrick:played,taken:[0,1,0],players:players([],[],[]),hand:[]});
+  const event=(seat:number,card:number)=>({id:`e${seat}`,round:1,seat,action:'play',cards:[card],source:'human'});
+  const review={
+    deal:{id:'deal-trick',round:1,names:['Аня','Боб','Вика'],complete:true,events:3},
+    seat:0,matched:true,
+    players:[{seat:0,name:'Аня'},{seat:1,name:'Боб',bot:true},{seat:2,name:'Вика',bot:true}],
+    steps:[
+      {index:0,eventIndex:0,event:event(0,0),view:step0},
+      {index:1,eventIndex:1,event:event(1,10),view:step1},
+      {index:2,eventIndex:2,event:event(2,20),view:step2},
+      {index:3,eventIndex:2,trick:true,view:trick},
+      {index:4,eventIndex:3,final:true,view:finalView},
+    ],
+  };
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list')return route.fulfill({json:{data:[review.deal]}});
+    if(q.action==='deal-review')return route.fulfill({json:{data:review}});
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.locator('.app-rail').getByRole('tab',{name:'Разбор',exact:true}).click();
+  await page.locator('[data-deal-pool=""]').click();
+  await page.locator('[data-deal-review="deal-trick"]').click();
+  const rail=page.locator('#rail-review');
+  const controlBox = async (selector: string) => (await rail.locator(selector).boundingBox())!;
+  const startPrev = await controlBox('[data-deal-step="-1"]');
+  const startNext = await controlBox('[data-deal-step="1"]');
+  const expectSameBox = (actual: {x: number; y: number; width: number; height: number}, expected: {x: number; y: number; width: number; height: number}) => {
+    expect(actual.x).toBeCloseTo(expected.x, 1);
+    expect(actual.y).toBeCloseTo(expected.y, 1);
+    expect(actual.width).toBeCloseTo(expected.width, 1);
+    expect(actual.height).toBeCloseTo(expected.height, 1);
+  };
+  await expect(rail.locator('.rail-control')).toHaveCount(3);
+  await expect(page.locator('.deal-position')).toHaveText('Ход 1 из 3');
+  await expect(page.locator('.trick-cards .card')).toHaveCount(0);
+  await expect(rail.locator('[data-deal-step="-1"]')).toBeVisible();
+  await expect(rail.locator('[data-deal-step="-1"]')).toBeDisabled();
+  await expect(rail.locator('[data-deal-step="1"]')).toBeEnabled();
+  await expect(rail.locator('[data-deal-hint]')).toBeVisible();
+  await expect(rail.locator('[data-deal-hint]')).toBeEnabled();
+  await rail.locator('[data-deal-step="1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 2 из 3');
+  await expect(page.locator('.trick-cards .card')).toHaveCount(1);
+  await rail.locator('[data-deal-step="1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3');
+  await expect(page.locator('.trick-cards .card')).toHaveCount(2);
+  await rail.locator('[data-deal-step="1"]').click();
+  // The third card leaves the completed trick on the table for two seconds.
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3 · Взятка');
+  await expect(page.locator('body')).toHaveAttribute('data-stage','trick');
+  await expect(page.locator('.trick-cards .card')).toHaveCount(3);
+  // The controls stay visible at the same coordinates and only get disabled.
+  await expect(rail.locator('[data-deal-hint]')).toBeVisible();
+  await expect(rail.locator('[data-deal-hint]')).toBeDisabled();
+  await expectSameBox(await controlBox('[data-deal-step="-1"]'), startPrev);
+  await expectSameBox(await controlBox('[data-deal-step="1"]'), startNext);
+  await page.waitForTimeout(600);
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3 · Взятка');
+  await expect(page.locator('.deal-position')).toHaveText('Итог раздачи',{timeout:3000});
+  await expect(page.locator('.trick-cards .card')).toHaveCount(0);
+  await expect(page.locator('.hand-area .hand .card')).toHaveCount(0);
+  await expect(page.locator('.player-cards .card')).toHaveCount(0);
+  await expect(rail.locator('[data-deal-step="-1"]')).toBeVisible();
+  await expect(rail.locator('[data-deal-step="-1"]')).toBeEnabled();
+  await expect(rail.locator('[data-deal-step="1"]')).toBeVisible();
+  await expect(rail.locator('[data-deal-step="1"]')).toBeDisabled();
+  await expect(rail.locator('[data-deal-hint]')).toBeVisible();
+  await expect(rail.locator('[data-deal-hint]')).toBeDisabled();
+  await expectSameBox(await controlBox('[data-deal-step="-1"]'), startPrev);
+  await expectSameBox(await controlBox('[data-deal-step="1"]'), startNext);
+  // Back from the final position returns to the completed trick with its cards
+  // and keeps it on screen instead of auto-advancing again.
+  await rail.locator('[data-deal-step="-1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3 · Взятка');
+  await expect(page.locator('body')).toHaveAttribute('data-stage','trick');
+  await expect(page.locator('.trick-cards .card')).toHaveCount(3);
+  await page.waitForTimeout(2300);
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3 · Взятка');
+  await expect(page.locator('.trick-cards .card')).toHaveCount(3);
+  await rail.locator('[data-deal-step="-1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 3 из 3');
+  await expect(page.locator('.trick-cards .card')).toHaveCount(2);
+  await expect(page.locator('.hand-area .hand .card')).toHaveCount(9);
+  await expect(page.locator('.player-cards .card')).toHaveCount(19);
+});
+
+test('deal review asks for the main player, keeps that seat at the bottom and switches it from the table header', async ({page}) => {
+  const hands=(prefix:number)=>[0,1,2,3,4,5,6,7,8,9].map(i=>i+prefix);
+  const names=['Аня','Боб','Вика'];
+  const players=()=>[
+    {name:'Аня',bot:false,ready:true,count:10,cards:hands(0)},
+    {name:'Боб',bot:true,ready:true,count:10,cards:hands(8)},
+    {name:'Вика',bot:true,ready:true,count:10,cards:hands(16)},
+  ];
+  const base={
+    id:'p',version:'1',revision:1,stage:'auction',dealer:1,declarer:0,actor:0,turn:0,allPass:false,round:1,target:30,
+    contract:null,bid:{level:6,suit:1,misere:false},taken:[0,0,0],pool:[0,0,0],mountain:[0,0,0],whists:[[0,0,0],[0,0,0],[0,0,0]],results:[0,0,0],
+    history:[],defence:[0,0,0],passed:[false,false,false],passStreak:0,passPrice:0,halfSeat:-1,trick:[],trickNo:0,lastTrick:[],
+    hand:hands(0),actions:[],legal:[],contracts:[],rules:{tenCheck:true},players:players(),
+  };
+  const view=(seat:number,extra:any={})=>{
+    const p=extra.players || players();
+    return {...base,...extra,seat,hand:extra.hand ?? p[seat].cards,players:p};
+  };
+  const stepsFor=(seat:number)=>[
+    {index:0,event:{id:'e1',round:1,seat:0,action:'bid',contract:{level:6,suit:1,misere:false},source:'human'},view:view(seat)},
+    {index:1,event:{id:'e2',round:1,seat:1,action:'pass',source:'local-bot'},view:view(seat,{stage:'play',contract:{level:6,suit:1,misere:false},trick:[{seat:0,card:0}]})},
+    {index:2,final:true,view:view(seat,{stage:'round',contract:{level:6,suit:1,misere:false},taken:[8,1,1],pool:[2,0,0],lastTrick:[{seat:0,card:3}],players:players().map(p=>({...p,count:0,cards:[]})),hand:[]})},
+  ];
+  const deal={id:'deal-p',round:1,names,complete:true,events:2};
+  const roster=players().map((p,i)=>({seat:i,name:names[i],bot:p.bot}));
+  const reviewCalls:(number|null)[]=[];
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list')return route.fulfill({json:{data:[deal]}});
+    if(q.action==='deal-review'){
+      reviewCalls.push(q.reviewSeat ?? null);
+      const seat=q.reviewSeat ?? 0;
+      return route.fulfill({json:{data:{deal,seat,matched:q.reviewSeat!==undefined,players:roster,steps:stepsFor(seat)}}});
+    }
+    return route.fallback();
+  });
+  const rail=page.locator('.app-rail');
+  const reviewRail=page.locator('#rail-review');
+  await page.goto(url);
+  await rail.getByRole('tab',{name:'Разбор',exact:true}).click();
+  await page.locator('[data-deal-pool=""]').click();
+  await page.locator('[data-deal-review="deal-p"]').click();
+
+  // No name matched the local profile: ask who the main player is before replaying.
+  await expect(page.locator('.review-seat-picker h1')).toHaveText('Кто основной игрок?');
+  await expect(page.locator('.seat-picker-item')).toHaveText([/Аня/,/Боб/,/Вика/]);
+  await expect(page.locator('[data-deal-main-seat="0"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('body')).not.toHaveClass(/at-table|reviewing/);
+  await expect(reviewRail).toBeVisible();
+  await expect(reviewRail.locator('.rail-control')).toHaveCount(3);
+  await expect(reviewRail.locator('.rail-control:enabled')).toHaveCount(0);
+  await expect.poll(()=>reviewCalls).toEqual([null]);
+  await page.locator('.review-seat-picker [data-deal-review-close]').click();
+  await expect(page.locator('.review-home h1')).toHaveText('Раздачи');
+  await expect(page.locator('body')).not.toHaveClass(/at-table|reviewing/);
+
+  await page.locator('[data-deal-review="deal-p"]').click();
+  await expect(page.locator('.review-seat-picker h1')).toHaveText('Кто основной игрок?');
+  await page.locator('[data-deal-main-seat="1"]').click();
+  await expect(page.locator('body')).toHaveClass(/at-table/);
+  await expect(page.locator('body')).toHaveClass(/reviewing/);
+  await expect(page.locator('.deal-main-seat')).toContainText('Основной: Боб');
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Боб');
+  await expect(page.locator('.hand-area [data-deal-seat="1"] .card')).toHaveCount(10);
+  await expect(page.locator('.player-cards[data-deal-seat="0"] .card')).toHaveCount(10);
+  await expect(page.locator('.player-cards[data-deal-seat="1"]')).toHaveCount(0);
+  await expect(reviewRail).toBeVisible();
+  await expect.poll(()=>reviewCalls).toEqual([null,null,1]);
+
+  await reviewRail.locator('[data-deal-step="1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 2 из 2');
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Боб');
+
+  // Changing the main player opens the picker; cancel returns to the same step.
+  await page.locator('[data-deal-seat-change]').click();
+  await expect(page.locator('.review-seat-picker h1')).toHaveText('Кто основной игрок?');
+  await expect(page.locator('[data-deal-main-seat="1"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('body')).not.toHaveClass(/at-table|reviewing/);
+  // The navigation controls stay visible and disabled while the picker is open.
+  await expect(reviewRail).toBeVisible();
+  await expect(reviewRail.locator('.rail-control:enabled')).toHaveCount(0);
+  await expect(page.locator('.review-seat-picker [data-deal-seat-cancel]')).toHaveText(/Назад к разбору/);
+  await page.locator('[data-deal-seat-cancel]').click();
+  await expect(page.locator('body')).toHaveClass(/reviewing/);
+  await expect(page.locator('.deal-position')).toHaveText('Ход 2 из 2');
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Боб');
+  await expect(reviewRail).toBeVisible();
+
+  await page.locator('[data-deal-seat-change]').click();
+  await page.locator('[data-deal-main-seat="2"]').click();
+  await expect.poll(()=>reviewCalls).toEqual([null,null,1,2]);
+  await expect(page.locator('.deal-position')).toHaveText('Ход 2 из 2');
+  await expect(page.locator('.deal-main-seat')).toContainText('Основной: Вика');
+  await expect(page.locator('.hand-area .hand-label > strong')).toContainText('Вика');
+  await expect(page.locator('.hand-area [data-deal-seat="2"] .card')).toHaveCount(10);
+  await expect(page.locator('.player-cards[data-deal-seat="2"]')).toHaveCount(0);
+  await expect(page.locator('body')).toHaveClass(/at-table/);
+  await expect(reviewRail.locator('.rail-control')).toHaveCount(3);
+});
+
+test('deal review list shows a loading error, retries and shows the empty list', async ({page}) => {
+  let fail=true, calls=0;
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list'){
+      calls++;
+      return fail ? route.fulfill({json:{error:'offline'}}) : route.fulfill({json:{data:[]}});
+    }
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.getByRole('tab',{name:'Разбор',exact:true}).click();
+  await expect(page.locator('.review-home')).toContainText('Не удалось загрузить раздачи: offline');
+  fail=false;
+  await page.getByRole('button',{name:'Повторить',exact:true}).click();
+  await expect(page.locator('.review-home')).toContainText('Сохранённых раздач пока нет.');
+  await expect.poll(()=>calls).toBe(2);
+  await page.getByRole('button',{name:'Обновить',exact:true}).click();
+  await expect.poll(()=>calls).toBe(3);
+});
+
 test.afterEach(async ({page}) => {
   await page.unrouteAll({behavior:'wait'});
   processHandle?.kill();
@@ -1626,6 +2183,7 @@ for(const players of [3,4]) test(`edited SVG layout ${players} players uses equa
     await expect(page.locator('body')).toHaveAttribute('data-stage',mode);
     for(const [width,height] of [[1440,900],[1100,800],[1000,600],[844,390],[390,844]]){
       await page.setViewportSize({width,height});
+      await page.mouse.move(0, 0);
       await page.screenshot({path:`../.build/layout-${players}-${mode}-${width}.png`});
       const sizes=await page.locator('.hand .card,.exposed .card,.player-cards .card-back').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return {own:!!e.closest('.hand'),w:r.width,h:r.height,b:r.bottom,l:r.left,r:r.right};}));
       const base=sizes.find(r=>!r.own)!;
@@ -2692,7 +3250,7 @@ test('settings: the Play tab saves on change, the Save button stays on the Rules
   await page.goto(url);
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   const save = page.locator('#settings-form > button.primary');
-  await expect(page.getByRole('tab',{name:'Игра',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(page.locator('[data-settings-tab="play"]')).toHaveAttribute('aria-selected','true');
   await expect(page.locator('#settings-play [name="local-only"]')).toBeVisible();
   await expect(page.locator('#settings-play [name="pass-price-hint"]')).toBeChecked();
   await expect(page.locator('#settings-play [name="pool-dots"]')).toBeChecked();
@@ -2707,7 +3265,7 @@ test('settings: the Play tab saves on change, the Save button stays on the Rules
   await expect(save).toBeHidden();
   await page.getByRole('tab',{name:'Подключение',exact:true}).click();
   await expect(save).toBeHidden();
-  await page.getByRole('tab',{name:'Игра',exact:true}).click();
+  await page.locator('[data-settings-tab="play"]').click();
   await page.locator('[name="pool-dots"]').uncheck();
   await page.locator('[name="pass-price-hint"]').uncheck();
   await page.locator('[name="bot-bid-risk"]').fill('0.2');

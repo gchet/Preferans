@@ -10,15 +10,20 @@ import (
 	"time"
 )
 
-func (a *App) startLocalSearchLocked(s *game.State, seat int) {
+func (a *App) startLocalSearchLocked(s *game.State, seat int, sources ...string) {
 	if a.ai.pending != nil {
 		return
+	}
+	source := game.SourceLocalBot
+	if len(sources) > 0 && sources[0] != "" {
+		source = sources[0]
 	}
 	snapshot := s.Clone()
 	// Bots always whistle: the forced pass the host used to switch on made the defence worse
 	// (measured on 1200 paired deals: sim whist +0.078 ± 0.059 points per deal against always
 	// passing), and the lab audit found the model rather over- than under-whistling.
 	ownWhist := true
+	bidRisk := a.appearance.BotBidRiskValue()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(config.Interface.LocalBotSearchTimeMs)*time.Millisecond)
 	request := &aiRequest{table: s.ID, revision: s.Revision, seat: seat, cancel: cancel, started: time.Now()}
 	a.ai.pending = request
@@ -31,27 +36,7 @@ func (a *App) startLocalSearchLocked(s *game.State, seat int) {
 		var revision [8]byte
 		binary.LittleEndian.PutUint64(revision[:], snapshot.Revision)
 		_, _ = hash.Write(revision[:])
-		command, stats := game.SearchBotCommand(ctx, situation, game.SearchOptions{
-			Samples: config.Interface.LocalBotSearchSamples, ExactCards: config.Interface.LocalBotExactCards, Seed: int64(hash.Sum64()),
-			// A decision whose best move leads by a wide margin stops the sample loop instead
-			// of waiting out the whole time limit; a close one keeps the full budget. Measured
-			// on 1200 paired deals: the chosen cards are identical to the full search on deals
-			// with a contract, and the search only ever ends sooner. Raspasy are excluded.
-			EarlyExit: true,
-			// A six or a seven is worth no less than the "without three" exit, and after the
-			// talon the bot takes that exit when the best play is worse. On dear raspasy this
-			// is also the way out: bidding seven costs less than playing the raspas on.
-			// Measured on 600 paired deals: -0.006 ± 0.019 points per deal, +0.003 ± 0.002 on
-			// deals with a contract.
-			Escape: true,
-			// When its own cards make every remaining trick unavoidable, the declarer proposes
-			// a claim instead of playing the deal out: the search would only confirm what the
-			// cards already say. Once per deal, a refusal is not repeated (ClaimRejected).
-			ClaimAll: true, SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist,
-			Enumerate: config.Interface.LocalBotEnumerateLimit, Belief: config.Interface.LocalBotBelief, DiscardBeta: config.Interface.LocalBotDiscardBeta,
-			DefendSim: config.Interface.LocalBotDefendSim, BidSigma: config.Interface.LocalBotBidSigma,
-			BidRisk: a.appearance.BotBidRiskValue(),
-			UseEval: config.Interface.LocalBotEval10, EvalCalibrate: config.Interface.LocalBotEval10})
+		command, stats := game.SearchBotCommand(ctx, situation, localSearchOptions(int64(hash.Sum64()), ownWhist, bidRisk))
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.ai.pending != request {
@@ -72,11 +57,37 @@ func (a *App) startLocalSearchLocked(s *game.State, seat int) {
 		} else {
 			a.logLocked("%s", locales.Format("go.bot.local_search", current.Players[seat].Name, stats.Samples, stats.Nodes, stats.Elapsed.Milliseconds()))
 		}
-		if err := a.commandLocked(command); err != nil {
+		if err := a.commandFromLocked(command, commandOrigin{Source: source, Search: &stats}); err != nil {
 			// A conservative, legal fallback prevents a bot from stalling a party.
-			if err = a.commandLocked(game.BotCommand(current.View(seat))); err != nil {
+			if err = a.commandFromLocked(game.BotCommand(current.View(seat)), commandOrigin{Source: game.SourceForcedFallback}); err != nil {
 				a.lastError = err.Error()
 			}
 		}
 	}()
+}
+
+// localSearchOptions keeps the search presets in one place: live bots and
+// replay hints evaluate a position exactly the same way.
+func localSearchOptions(seed int64, ownWhist bool, bidRisk float64) game.SearchOptions {
+	return game.SearchOptions{
+		Samples: config.Interface.LocalBotSearchSamples, ExactCards: config.Interface.LocalBotExactCards, Seed: seed,
+		// A decision whose best move leads by a wide margin stops the sample loop instead
+		// of waiting out the whole time limit; a close one keeps the full budget. Measured
+		// on 1200 paired deals: the chosen cards are identical to the full search on deals
+		// with a contract, and the search only ever ends sooner. Raspasy are excluded.
+		EarlyExit: true,
+		// A six or a seven is worth no less than the "without three" exit, and after the
+		// talon the bot takes that exit when the best play is worse. On dear raspasy this
+		// is also the way out: bidding seven costs less than playing the raspas on.
+		// Measured on 600 paired deals: -0.006 ± 0.019 points per deal, +0.003 ± 0.002 on
+		// deals with a contract.
+		Escape: true,
+		// When its own cards make every remaining trick unavoidable, the declarer proposes
+		// a claim instead of playing the deal out: the search would only confirm what the
+		// cards already say. Once per deal, a refusal is not repeated (ClaimRejected).
+		ClaimAll: true, SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist,
+		Enumerate: config.Interface.LocalBotEnumerateLimit, Belief: config.Interface.LocalBotBelief, DiscardBeta: config.Interface.LocalBotDiscardBeta,
+		DefendSim: config.Interface.LocalBotDefendSim, BidSigma: config.Interface.LocalBotBidSigma,
+		BidRisk: bidRisk,
+		UseEval: config.Interface.LocalBotEval10, EvalCalibrate: config.Interface.LocalBotEval10}
 }

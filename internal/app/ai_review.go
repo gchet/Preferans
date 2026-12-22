@@ -109,7 +109,11 @@ func (a *App) ContinueAIReview(id string) error {
 	if review.chatCancel != nil {
 		review.chatCancel()
 	}
-	if err := a.commandLocked(review.command); err != nil {
+	origin := commandOrigin{Source: game.SourceAIModel, Model: review.Model.Alias, Why: review.Why}
+	if review.Error != "" {
+		origin.Source = game.SourceForcedFallback
+	}
+	if err := a.commandFromLocked(review.command, origin); err != nil {
 		a.ai.review = review
 		a.broadcastLocked()
 		return err

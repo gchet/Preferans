@@ -79,7 +79,7 @@ func handTakesRest(hand []Card, contract Contract, trickNo int, trick []Play, un
 // ClaimBotCommand proves a proposed distribution using only visible hands.
 // A timeout or incomplete information keeps the conservative refusal.
 func ClaimBotCommand(ctx context.Context, v View) (Command, SearchStats) {
-	c := Command{ID: ID(), Seat: v.Seat, Revision: v.Revision, Action: "reject-claim"}
+	c := Command{ID: ID(), Seat: v.Seat, Round: v.Round, Revision: v.Revision, Action: "reject-claim"}
 	stats := SearchStats{}
 	if v.Claim == nil || v.Contract == nil || v.AllPass {
 		return c, stats

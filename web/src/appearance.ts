@@ -29,6 +29,10 @@ export interface Appearance {
   autoUpdate?: boolean;
   deepSleep?: boolean;
   ntfyServers?: string;
+  dealSaveMode?: 'all' | 'manual' | 'off';
+  dealAutoUpload?: boolean;
+  dealServiceURL?: string;
+  dealLimit?: number;
 }
 export const backs = [["plaid", t("web.appearance.text007")], ["diamonds", t("web.appearance.text006")], ["ornament", t("web.appearance.text005")], ["waves", t("web.appearance.text004")], ["classic", t("web.appearance.text003")]] as const;
 export const decks = [

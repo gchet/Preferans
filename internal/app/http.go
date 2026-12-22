@@ -37,6 +37,8 @@ type Request struct {
 	Message    string       `json:"message,omitempty"`
 	Version    string       `json:"version,omitempty"`
 	Rules      game.Rules   `json:"rules"`
+	Step       int          `json:"step,omitempty"`
+	ReviewSeat *int         `json:"reviewSeat,omitempty"`
 }
 
 func (a *App) RPC(r Request) (any, error) {
@@ -108,6 +110,28 @@ func (a *App) RPC(r Request) (any, error) {
 		return a.History()
 	case "history-result":
 		return a.HistoryResult(r.ID)
+	case "deal-save":
+		return a.DealSave()
+	case "deal-list":
+		return a.DealList()
+	case "deal-get":
+		return a.DealGet(r.ID)
+	case "deal-delete":
+		return nil, a.DealDelete(r.ID)
+	case "deal-token-save":
+		return nil, a.SaveDealToken(r.Secret)
+	case "deal-publish":
+		return a.DealPublish(r.ID)
+	case "deal-import":
+		return a.DealImport(r.Code)
+	case "deal-review":
+		seat := -1
+		if r.ReviewSeat != nil {
+			seat = *r.ReviewSeat
+		}
+		return a.DealReviewAt(r.ID, seat)
+	case "deal-hint":
+		return a.DealHint(r.ID, r.Step)
 	case "delete-save":
 		return nil, a.DeleteSave(r.ID)
 	case "create":

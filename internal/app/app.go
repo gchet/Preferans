@@ -16,23 +16,24 @@ import (
 	"preferans/config"
 	"preferans/internal/game"
 	"preferans/internal/p2p"
-	"preferans/internal/selfupdate"
 	"preferans/internal/rooms"
 	"preferans/internal/secrets"
+	"preferans/internal/selfupdate"
 	"preferans/internal/storage"
 )
 
 type Saved struct {
-	Pending   *game.Command `json:"pending,omitempty"`
-	Room      string        `json:"room,omitempty"`
-	PlayerIDs []string      `json:"playerIDs,omitempty"`
-	State     *game.State   `json:"state,omitempty"`
-	Keys      []string      `json:"keys,omitempty"`
-	Joined    []bool        `json:"joined,omitempty"`
-	Table     string        `json:"table,omitempty"`
-	Seat      int           `json:"seat"`
-	Key       string        `json:"key,omitempty"`
-	View      *game.View    `json:"view,omitempty"`
+	Pending   *game.Command    `json:"pending,omitempty"`
+	Room      string           `json:"room,omitempty"`
+	PlayerIDs []string         `json:"playerIDs,omitempty"`
+	State     *game.State      `json:"state,omitempty"`
+	Keys      []string         `json:"keys,omitempty"`
+	Joined    []bool           `json:"joined,omitempty"`
+	Table     string           `json:"table,omitempty"`
+	Seat      int              `json:"seat"`
+	Key       string           `json:"key,omitempty"`
+	View      *game.View       `json:"view,omitempty"`
+	Deal      *game.DealRecord `json:"deal,omitempty"`
 }
 type Packet struct {
 	ConnectionReasons map[int]string `json:"connectionReasons,omitempty"`
@@ -63,78 +64,82 @@ type Link struct {
 	Status       string
 }
 type App struct {
-	connectionReasons map[int]string
-	debugInspection   *debugInspection
-	debugBotPermit    string
-	ai                aiState
-	secretCipher      secrets.Cipher
-	rooms             roomState
-	roomControl       sync.Mutex
-	voiceQueue        []VoiceEvent
-	voiceSeq          uint64
-	audioQueue        []AudioEvent
-	audioSeq          uint64
-	diagnostic        bool
-	mu                sync.Mutex
-	store             storage.Store
-	config            storage.Store
-	saved             Saved
-	peers             map[int]*Link
-	connected         []bool
-	clientPaused      bool
-	lastError         string
-	logs              []string
-	logFile           *os.File
-	logPath           string
-	logOverride       bool
-	defaultLogPath    string
-	updater           *selfupdate.Client
-	update            updateState
-	quit              func()
-	lastClientError   string
-	lastClientErrorAt time.Time
-	logCounted        *os.File
-	logBytes          int64
-	node              *p2p.Node
-	nodeErr           error
-	nodeOnce          sync.Once
-	nodeMu            sync.Mutex    // охраняет node/nodeErr/nodeOnce; всегда берётся последним (под a.mu можно, наоборот нельзя)
-	sleepLvl          atomic.Int32  // сон устройства: 0 бодрствует, 1 мелкий (лобби молчит), 2 глубокий (узел закрыт)
-	sleepEnabled      bool          // под a.mu: оболочка сообщает о фоне (Android), сон возможен
-	sleepBackground   bool          // под a.mu: приложение не на экране
-	sleepIdleSince    time.Time     // под a.mu: с какого момента нет занятий, мешающих сну
-	roomSvc           *rooms.Server
-	roomSvcErr        error
-	roomSvcOnce       sync.Once
-	lobbyOnce         sync.Once
-	p2pLogOnce        sync.Once
-	p2pLogs           chan string
-	lobbyHost         string // peer ID сервиса, за которым следуем (пусто — собственный сервис)
-	lobbySince        int64  // только для тестов: подмена времени установки
-	lobbyMobile       bool   // только для тестов: объявляться как мобильное устройство
-	lobbyAnnounced   time.Time // когда последний раз опубликовано объявление (только горутина лобби)
-	logOnceAt         map[string]time.Time // не чаще раза в период для сообщений с одним ключом (a.mu)
-	lobbySavedTry    time.Time // последняя попытка связаться с запомненным ведущим (только горутина лобби)
-	lobbyKick        chan struct{} // внеочередной опрос лобби (после возврата сети)
-	lobbyNote        string    // последнее записанное в журнал состояние лобби (чтобы не повторять)
-	lobbyAddrs       string    // адреса relay из последнего объявления: при их смене объявляемся сразу (только горутина лобби)
-	lobbyRetry       int       // сколько опросов подряд лобби повторяется вне расписания (только горутина лобби)
-	lobbyFails       map[string]int // подряд неудачных обменов каталогами с кандидатом в ведущие (только горутина лобби)
-	lobbyDiverged    bool           // под a.mu: устройство сидит не на сервисе лучшего живого ведущего (тот ему недоступен)
-	lobbyUnsettled   bool           // под a.mu: часть живых кандидатов недоступна этому устройству, создавать комнаты нельзя
-	lobbyEnabled     bool           // под a.mu: публичное лобби включено
-	lobbyStart       time.Time      // под a.mu: когда включено лобби (запуск приложения)
-	lobbyReady       bool           // под a.mu: лобби определило ведущего после запуска или смены сети
-	lobbyGatherSince time.Time      // под a.mu: с какого момента идёт сбор игроков (для предела ожидания)
-	lobbyUnsettledSince time.Time   // под a.mu: с какого момента часть живых игроков недоступна этому устройству
+	connectionReasons   map[int]string
+	debugInspection     *debugInspection
+	debugBotPermit      string
+	ai                  aiState
+	secretCipher        secrets.Cipher
+	rooms               roomState
+	roomControl         sync.Mutex
+	voiceQueue          []VoiceEvent
+	voiceSeq            uint64
+	audioQueue          []AudioEvent
+	audioSeq            uint64
+	diagnostic          bool
+	mu                  sync.Mutex
+	store               storage.Store
+	config              storage.Store
+	deals               storage.Store
+	dealToken           string
+	dealSealed          string
+	dealCodes           map[string]string
+	saved               Saved
+	peers               map[int]*Link
+	connected           []bool
+	clientPaused        bool
+	lastError           string
+	logs                []string
+	logFile             *os.File
+	logPath             string
+	logOverride         bool
+	defaultLogPath      string
+	updater             *selfupdate.Client
+	update              updateState
+	quit                func()
+	lastClientError     string
+	lastClientErrorAt   time.Time
+	logCounted          *os.File
+	logBytes            int64
+	node                *p2p.Node
+	nodeErr             error
+	nodeOnce            sync.Once
+	nodeMu              sync.Mutex   // охраняет node/nodeErr/nodeOnce; всегда берётся последним (под a.mu можно, наоборот нельзя)
+	sleepLvl            atomic.Int32 // сон устройства: 0 бодрствует, 1 мелкий (лобби молчит), 2 глубокий (узел закрыт)
+	sleepEnabled        bool         // под a.mu: оболочка сообщает о фоне (Android), сон возможен
+	sleepBackground     bool         // под a.mu: приложение не на экране
+	sleepIdleSince      time.Time    // под a.mu: с какого момента нет занятий, мешающих сну
+	roomSvc             *rooms.Server
+	roomSvcErr          error
+	roomSvcOnce         sync.Once
+	lobbyOnce           sync.Once
+	p2pLogOnce          sync.Once
+	p2pLogs             chan string
+	lobbyHost           string               // peer ID сервиса, за которым следуем (пусто — собственный сервис)
+	lobbySince          int64                // только для тестов: подмена времени установки
+	lobbyMobile         bool                 // только для тестов: объявляться как мобильное устройство
+	lobbyAnnounced      time.Time            // когда последний раз опубликовано объявление (только горутина лобби)
+	logOnceAt           map[string]time.Time // не чаще раза в период для сообщений с одним ключом (a.mu)
+	lobbySavedTry       time.Time            // последняя попытка связаться с запомненным ведущим (только горутина лобби)
+	lobbyKick           chan struct{}        // внеочередной опрос лобби (после возврата сети)
+	lobbyNote           string               // последнее записанное в журнал состояние лобби (чтобы не повторять)
+	lobbyAddrs          string               // адреса relay из последнего объявления: при их смене объявляемся сразу (только горутина лобби)
+	lobbyRetry          int                  // сколько опросов подряд лобби повторяется вне расписания (только горутина лобби)
+	lobbyFails          map[string]int       // подряд неудачных обменов каталогами с кандидатом в ведущие (только горутина лобби)
+	lobbyDiverged       bool                 // под a.mu: устройство сидит не на сервисе лучшего живого ведущего (тот ему недоступен)
+	lobbyUnsettled      bool                 // под a.mu: часть живых кандидатов недоступна этому устройству, создавать комнаты нельзя
+	lobbyEnabled        bool                 // под a.mu: публичное лобби включено
+	lobbyStart          time.Time            // под a.mu: когда включено лобби (запуск приложения)
+	lobbyReady          bool                 // под a.mu: лобби определило ведущего после запуска или смены сети
+	lobbyGatherSince    time.Time            // под a.mu: с какого момента идёт сбор игроков (для предела ожидания)
+	lobbyUnsettledSince time.Time            // под a.mu: с какого момента часть живых игроков недоступна этому устройству
 	lobbyRefused        map[string]time.Time // под a.mu: когда по адресам из объявления кандидата пришёл отказ «connection refused» (порт закрыт)
-	lobbySkipWait    bool           // под a.mu: игрок прервал ожидание сбора и сервиса комнат; сбрасывается при смене комнаты
-	netKind          string         // под a.mu: тип сети, о котором сообщила оболочка (Android), для журнала
-	lobbyBlockedTill time.Time      // только горутина лобби: до этого момента объявления не публикуются (ntfy ответил 429)
-	lobbySyncing     atomic.Bool    // идёт фоновый обмен каталогами с остальными кандидатами
-	appearance        Appearance
-	closed            chan struct{}
-	once              sync.Once
+	lobbySkipWait       bool                 // под a.mu: игрок прервал ожидание сбора и сервиса комнат; сбрасывается при смене комнаты
+	netKind             string               // под a.mu: тип сети, о котором сообщила оболочка (Android), для журнала
+	lobbyBlockedTill    time.Time            // только горутина лобби: до этого момента объявления не публикуются (ntfy ответил 429)
+	lobbySyncing        atomic.Bool          // идёт фоновый обмен каталогами с остальными кандидатами
+	appearance          Appearance
+	closed              chan struct{}
+	once                sync.Once
 }
 type Status struct {
 	ConnectionReasons map[int]string `json:"connectionReasons"`
@@ -150,11 +155,11 @@ type Status struct {
 	RoomSelf          string         `json:"roomSelf"`
 	RoomError         string         `json:"roomError"`
 	RoomOnline        bool           `json:"roomOnline"`
-	RoomGathering      bool           `json:"roomGathering"`
-	RoomWait           string         `json:"roomWait"`
-	RoomWaitSec        int            `json:"roomWaitSec"`
-	RoomHeld           bool           `json:"roomHeld"`
-	RoomHeldSec        int            `json:"roomHeldSec"`
+	RoomGathering     bool           `json:"roomGathering"`
+	RoomWait          string         `json:"roomWait"`
+	RoomWaitSec       int            `json:"roomWaitSec"`
+	RoomHeld          bool           `json:"roomHeld"`
+	RoomHeldSec       int            `json:"roomHeldSec"`
 	FreeSeats         int            `json:"freeSeats"`
 	Current           bool           `json:"current"`
 	View              *game.View     `json:"view"`
@@ -164,6 +169,7 @@ type Status struct {
 	Host              bool           `json:"host"`
 	Links             map[int]string `json:"links"`
 	Appearance        Appearance     `json:"appearance"`
+	DealTokenSet      bool           `json:"dealTokenSet"`
 	Logs              []string       `json:"logs"`
 }
 type SaveInfo struct {
@@ -175,7 +181,7 @@ type SaveInfo struct {
 }
 
 func New(dir string) *App {
-	a := &App{store: storage.Store{Dir: filepath.Join(dir, "saves")}, config: storage.Store{Dir: dir}, peers: map[int]*Link{}, closed: make(chan struct{}), lobbyKick: make(chan struct{}, 1), updater: selfupdate.New()}
+	a := &App{store: storage.Store{Dir: filepath.Join(dir, "saves")}, config: storage.Store{Dir: dir}, deals: storage.Store{Dir: filepath.Join(dir, "deals")}, peers: map[int]*Link{}, closed: make(chan struct{}), lobbyKick: make(chan struct{}, 1), updater: selfupdate.New()}
 	a.appearance = Appearance{Name: locales.Text("go.internal.app.app.text001"), Deck: "atlas", Size: "normal", LargeIndices: true, Back: "plaid"}
 	var appearance Appearance
 	if a.config.Load("appearance", &appearance) == nil {
@@ -198,6 +204,7 @@ func New(dir string) *App {
 	a.initRooms()
 	a.secretCipher = secrets.Platform()
 	a.initAI()
+	a.initDeals()
 	go a.botLoop()
 	return a
 }
@@ -348,6 +355,7 @@ func (a *App) statusLocked() Status {
 	s.LogSize = a.logSizeLocked()
 	s.AIReview = a.aiReviewSnapshotLocked()
 	s.Appearance = a.appearance
+	s.DealTokenSet = a.dealToken != "" || a.dealSealed != ""
 	s.RoomMode = true
 	s.RoomLocal = a.rooms.config.Current == localRoomID
 	if s.RoomLocal {
@@ -551,6 +559,9 @@ func (a *App) Leave() {
 	a.lastError = ""
 }
 func (a *App) commandLocked(c game.Command) error {
+	return a.commandFromLocked(c, commandOrigin{Source: game.SourceHuman})
+}
+func (a *App) commandFromLocked(c game.Command, origin commandOrigin) error {
 	a.syncPauseLocked()
 	pauseCommand := c.Action == "pause" || c.Action == "resume-play" || c.Action == "short-pause"
 	if a.saved.State == nil {
@@ -591,6 +602,31 @@ func (a *App) commandLocked(c game.Command) error {
 		return nil
 	}
 	sv := a.saved
+	var finalized *game.DealRecord
+	mode := a.dealSaveMode()
+	if mode == "off" {
+		sv.Deal = nil
+	} else if next.Stage == "auction" && (c.Action == "start" || c.Action == "next") {
+		sv.Deal = game.NewDealRecord(next)
+	} else if sv.Deal != nil {
+		service := game.DealServiceAction(c.Action)
+		reachedRound := next.Stage == "round" || next.Stage == "finished"
+		if !service || (!sv.Deal.Complete && reachedRound) {
+			rec := sv.Deal.Clone()
+			if !service {
+				source := origin.Source
+				if source == "" {
+					source = game.SourceHuman
+				}
+				rec.AddEvent(s, c, game.DealEventInfo{Source: source, Model: origin.Model, Why: origin.Why, Search: origin.Search})
+			}
+			if !rec.Complete && reachedRound {
+				rec.Finalize(next)
+				finalized = rec
+			}
+			sv.Deal = rec
+		}
+	}
 	sv.State = next
 	if e = a.store.Save(next.ID, sv); e != nil {
 		return locales.Errorf("go.internal.app.app.text018", e)
@@ -601,6 +637,14 @@ func (a *App) commandLocked(c game.Command) error {
 	}
 	a.syncPauseLocked()
 	a.lastError = ""
+	if finalized != nil && mode == "all" {
+		if err := a.saveDealLocked(finalized); err != nil {
+			a.lastError = locales.Text("go.internal.app.deals.text003") + err.Error()
+			a.logLocked("%s", a.lastError)
+		} else {
+			a.maybeAutoUploadLocked(finalized)
+		}
+	}
 	a.broadcastLocked()
 	return nil
 }

@@ -1,0 +1,405 @@
+/* Left section rail: vertical Game / Review tabs on every screen. */
+:root {
+  --rail-w: clamp(34px, 4vw, 46px);
+}
+body {
+  padding-left: var(--rail-w);
+}
+.app-rail {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--rail-w);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 4px;
+  background: #0f151d;
+  border-right: 1px solid var(--line);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.rail-tab {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 1 210px;
+  min-height: 84px;
+  margin: 0;
+  padding: 10px 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: #b7c3d2;
+  font-size: clamp(11px, 1.4vw, 15px);
+  font-weight: 700;
+  letter-spacing: 2px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.rail-tab:hover:enabled {
+  background: #1b2533;
+  color: #edf2f7;
+}
+.rail-tab[aria-selected="true"] {
+  background: var(--accent);
+  color: #122820;
+  border-color: #cfe7da;
+}
+.rail-tab[aria-selected="true"]:hover:enabled {
+  background: var(--accent);
+  color: #122820;
+}
+.rail-review {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.rail-review[hidden],
+.rail-control[hidden] {
+  display: none;
+}
+.rail-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  min-height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #26364a;
+  border-radius: 9px;
+  background: #17212e;
+  color: #c8d4e2;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.rail-control svg {
+  width: 62%;
+  height: 62%;
+  min-width: 15px;
+  min-height: 15px;
+  flex: none;
+}
+.rail-control:hover:enabled {
+  background: #223247;
+  border-color: #3a5372;
+  color: #fff;
+}
+.rail-control:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.rail-control:active:enabled {
+  transform: scale(.94);
+}
+.rail-control:disabled {
+  opacity: .32;
+  cursor: default;
+}
+.rail-control[aria-busy="true"] svg {
+  animation: rail-busy .9s ease-in-out infinite;
+}
+@keyframes rail-busy {
+  50% { opacity: .35; transform: scale(.88); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-control[aria-busy="true"] svg { animation: none; }
+}
+@media (max-height: 480px) {
+  .app-rail {
+    padding: 4px 2px;
+    gap: 4px;
+  }
+  .rail-tab {
+    flex-basis: 120px;
+    min-height: 56px;
+    padding: 6px 0;
+    font-size: 11px;
+  }
+  .rail-review {
+    gap: 4px;
+    padding-top: 4px;
+  }
+  .rail-control {
+    border-radius: 7px;
+  }
+}
+
+/* Review home: saved deals by pool (table), then deals inside a pool. */
+.review-home {
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.review-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.review-top h1 {
+  margin: 0 0 4px;
+}
+.review-top p {
+  margin: 0;
+}
+.review-top .eyebrow {
+  margin: 0 0 4px;
+}
+.deal-pools {
+  display: grid;
+  gap: 10px;
+}
+.pool-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 13px 16px;
+  text-align: left;
+}
+.pool-item strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.pool-item small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-list-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.review-list-head strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.review-list-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.review-list-head small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-list-head button {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.review-deal-list {
+  margin-top: 0;
+}
+.review-deal-list .deal-review-item {
+  padding: 10px 0;
+}
+.review-seat-picker {
+  max-width: 560px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.seat-picker-list {
+  display: grid;
+  gap: 8px;
+}
+.seat-picker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  margin: 0;
+  padding: 11px 14px;
+  text-align: left;
+}
+.seat-picker-item small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.seat-picker-item.current {
+  border-color: var(--accent);
+  background: #17261f;
+}
+
+/* Review on the game table. */
+body.review-tab #finish-party-topbar {
+  display: none;
+}
+body.reviewing [data-deal-seat] {
+  cursor: pointer;
+}
+body.reviewing .exposed .card[data-deal-seat],
+body.reviewing .hand .card[data-deal-seat] {
+  pointer-events: auto;
+}
+body.reviewing .card[data-deal-seat]:hover:enabled {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  z-index: 6;
+}
+body.reviewing .hint-seat .exposed .card,
+body.reviewing .hint-seat .hand .card {
+  box-shadow: 0 0 0 2px #d3b880;
+}
+body.reviewing .hint-seat .player-info,
+body.reviewing .hint-seat .hand-label {
+  color: #f0d99a;
+}
+body.at-table .review-heading {
+  align-items: center;
+}
+body.at-table .review-heading > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+body.at-table .review-heading .heading-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1 1 100%;
+}
+body.at-table .review-heading .review-context {
+  color: var(--muted);
+  font-size: 12px;
+}
+body.at-table .review-heading button {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+body.at-table .review-heading .deal-main-seat {
+  border-color: #315044;
+  background: #16251f;
+  color: #cfe9da;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deal-main-seat:hover:enabled {
+  background: #21382e;
+}
+.review-flight {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+  z-index: 120;
+  overflow: hidden;
+  border-radius: 7px;
+  box-shadow: 0 5px 12px #0006;
+}
+.review-flight > .card {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  transform: none;
+  position: relative;
+  pointer-events: none;
+}
+body.at-table .review-area :is(button) {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.1;
+  border-radius: 7px;
+}
+.review-area .deal-review-help,
+.review-area .deal-next-move h4,
+.review-area .deal-next-move p,
+.review-area #deal-hint-box p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: left;
+}
+.review-area .deal-review-help {
+  text-align: center;
+}
+.review-area .deal-next-move {
+  padding: 3px 6px;
+  border-left: 2px solid var(--accent);
+  background: #aad5c212;
+  border-radius: 0 6px 6px 0;
+}
+.review-area .deal-next-move h4 {
+  color: #f0d99a;
+}
+.review-area .deal-next-move button {
+  margin-top: 3px;
+}
+.review-area #deal-hint-box {
+  max-height: 100px;
+  overflow: auto;
+}
+.review-area #deal-hint-box:empty {
+  display: none;
+}
+@media (min-width: 701px) {
+  body.at-table:not([data-stage="lobby"]).reviewing .hand-area {
+    grid-template-columns: minmax(0, 14fr) minmax(0, 86fr);
+    grid-template-rows: auto auto auto;
+    row-gap: 2px;
+  }
+  body.at-table:not([data-stage="lobby"]).reviewing .hand-label > strong {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+  body.at-table:not([data-stage="lobby"]).reviewing .hand-label > span {
+    display: none;
+  }
+  body.at-table:not([data-stage="lobby"]).reviewing .hand-area > .hand,
+  body.at-table:not([data-stage="lobby"]).reviewing .hand-area > .dealer-hand {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  body.at-table:not([data-stage="lobby"]).reviewing .hand-area > .action-area.review-area {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    max-height: 24dvh;
+    overflow: auto;
+    padding: 4px 0 0;
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 700px) {
+  body.at-table .action-area.review-area {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    max-height: 30dvh;
+    overflow: auto;
+    padding-top: 4px;
+    border-top: 1px solid var(--line);
+  }
+}

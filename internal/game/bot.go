@@ -2,7 +2,7 @@ package game
 
 // BotCommand sees the same filtered view as a person, never the authoritative state.
 func BotCommand(v View) Command {
-	c := Command{ID: ID(), Seat: v.Seat, Revision: v.Revision}
+	c := Command{ID: ID(), Seat: v.Seat, Round: v.Round, Revision: v.Revision}
 	has := func(a string) bool {
 		for _, x := range v.Actions {
 			if x == a {

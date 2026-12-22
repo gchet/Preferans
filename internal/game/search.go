@@ -118,7 +118,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 		if claim, ok := claimUnavoidable(situation); ok {
 			stats.Elapsed = time.Since(start)
 			if claim {
-				return Command{ID: ID(), Seat: v.Seat, Revision: v.Revision, Action: "accept-claim"}, stats
+				return Command{ID: ID(), Seat: v.Seat, Round: v.Round, Revision: v.Revision, Action: "accept-claim"}, stats
 			}
 		}
 		command, result := ClaimBotCommand(ctx, v)
@@ -136,7 +136,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	// silently falls back to BotCommand otherwise.
 	if v.Stage == "defend" && options.OwnWhist {
 		if simulated, samples, ok := SimWhistCommand(ctx, v, options.Seed, options.SimSamples); ok {
-			simulated.ID, simulated.Seat, simulated.Revision = ID(), v.Seat, v.Revision
+			simulated.ID, simulated.Seat, simulated.Round, simulated.Revision = ID(), v.Seat, v.Round, v.Revision
 			stats.Samples = samples
 			stats.Elapsed = time.Since(start)
 			return simulated, stats
@@ -144,7 +144,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	}
 	if v.Stage != "play" && options.SimSamples > 0 {
 		if simulated, samples, ok := simBotCommand(ctx, situation, options); ok {
-			simulated.ID, simulated.Seat, simulated.Revision = ID(), v.Seat, v.Revision
+			simulated.ID, simulated.Seat, simulated.Round, simulated.Revision = ID(), v.Seat, v.Round, v.Revision
 			stats.Samples = samples
 			stats.Elapsed = time.Since(start)
 			return simulated, stats
@@ -164,7 +164,7 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	}
 	if options.ClaimAll && !v.ClaimRejected && hasAction(v, "claim") && botClaimsAll(v, sampler.unknown) {
 		stats.Elapsed = time.Since(start)
-		return Command{ID: ID(), Seat: v.Seat, Revision: v.Revision, Action: "claim", Tricks: 10 - v.TrickNo}, stats
+		return Command{ID: ID(), Seat: v.Seat, Round: v.Round, Revision: v.Revision, Action: "claim", Tricks: 10 - v.TrickNo}, stats
 	}
 	if len(v.Legal) < 2 {
 		return command, stats
