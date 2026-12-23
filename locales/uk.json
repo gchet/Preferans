@@ -1022,5 +1022,10 @@
   "web.deals.next_move": "Наступний хід",
   "web.deals.go_to_step": "До ходу {p0}",
   "web.deals.no_next_move": "У цього гравця більше немає записаних ходів.",
-  "web.deals.hint_error": "Не вдалося отримати підказку: {p0}"
+  "web.deals.hint_error": "Не вдалося отримати підказку: {p0}",
+  "web.deals.deal_numbers": "Роздачі пулі",
+  "web.deals.deal_number": "Роздача {p0}",
+  "web.deals.confirm_move": "Перейти від Роздачі {p0} до Роздачі {p1}?",
+  "web.deals.yes": "Так",
+  "web.deals.no": "Ні"
 }

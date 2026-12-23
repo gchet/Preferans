@@ -1022,5 +1022,10 @@
   "web.deals.next_move": "Следующий ход",
   "web.deals.go_to_step": "К ходу {p0}",
   "web.deals.no_next_move": "У этого игрока больше нет записанных ходов.",
-  "web.deals.hint_error": "Не удалось получить подсказку: {p0}"
+  "web.deals.hint_error": "Не удалось получить подсказку: {p0}",
+  "web.deals.deal_numbers": "Раздачи пули",
+  "web.deals.deal_number": "Раздача {p0}",
+  "web.deals.confirm_move": "Перейти от Раздачи {p0} к Раздаче {p1}?",
+  "web.deals.yes": "Да",
+  "web.deals.no": "Нет"
 }

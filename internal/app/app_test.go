@@ -108,7 +108,9 @@ func TestNetworkPartyAndHostRestore(t *testing.T) {
 			if apps[0].Status().View.Revision != rev {
 				t.Fatal("restore changed revision")
 			}
-			for steps := 0; steps < 1000; steps++ {
+			// Pool completion depends on random deals: with four players a long
+			// run of all-pass deals can legitimately exceed a thousand steps.
+			for steps := 0; steps < 5000; steps++ {
 				v = apps[0].Status().View
 				if v.Stage == "finished" {
 					return

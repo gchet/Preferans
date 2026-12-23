@@ -2006,6 +2006,86 @@ test('deal review holds a completed trick for two seconds and Back returns the c
   await expect(page.locator('.player-cards .card')).toHaveCount(19);
 });
 
+test('deal review navigates across all deals of the pool with confirmation and shows the deal number column', async ({page}) => {
+  const hands=(prefix:number)=>[0,1,2,3,4,5,6,7,8,9].map(i=>i+prefix);
+  const players=()=>[
+    {name:'Аня',bot:false,ready:true,count:10,cards:hands(0)},
+    {name:'Боб',bot:true,ready:true,count:10,cards:hands(8)},
+    {name:'Вика',bot:true,ready:true,count:10,cards:hands(16)},
+  ];
+  const base={
+    id:'n',version:'1',revision:1,stage:'auction',dealer:1,declarer:0,actor:0,turn:0,allPass:false,round:1,target:30,
+    contract:null,bid:{level:6,suit:1,misere:false},taken:[0,0,0],pool:[0,0,0],mountain:[0,0,0],whists:[[0,0,0],[0,0,0],[0,0,0]],results:[0,0,0],
+    history:[],defence:[0,0,0],passed:[false,false,false],passStreak:0,passPrice:0,halfSeat:-1,trick:[],trickNo:0,lastTrick:[],
+    hand:hands(0),actions:[],legal:[],contracts:[],rules:{tenCheck:true},players:players(),
+  };
+  const view=(extra:any={})=>({...base,...extra,seat:0,hand:hands(0),players:players()});
+  const steps=[
+    {index:0,event:{id:'e1',round:1,seat:0,action:'bid',contract:{level:6,suit:1,misere:false},source:'human'},view:view()},
+    {index:1,final:true,view:view({stage:'round',contract:{level:6,suit:1,misere:false},taken:[8,1,1],pool:[2,0,0],players:players().map(p=>({...p,count:0,cards:[]})),hand:[]})},
+  ];
+  const deals=[
+    {id:'pool-deal-a',table:'table-pool',tableName:'Пуля',round:1,names:['Аня','Боб','Вика'],createdAt:1700000000000,finishedAt:1700000100000,complete:true,events:1},
+    {id:'pool-deal-b',table:'table-pool',tableName:'Пуля',round:2,names:['Аня','Боб','Вика'],createdAt:1700000200000,finishedAt:1700000300000,complete:true,events:1},
+  ];
+  const calls:string[]=[];
+  await page.route('**/api',async route=>{
+    const q=route.request().postDataJSON();
+    if(q.action==='deal-list')return route.fulfill({json:{data:deals}});
+    if(q.action==='deal-review'){
+      calls.push(q.id);
+      const deal=deals.find(d=>d.id===q.id)!;
+      return route.fulfill({json:{data:{deal,seat:0,matched:true,players:deals[0].names.map((name,i)=>({seat:i,name,bot:i>0})),steps}}});
+    }
+    return route.fallback();
+  });
+  const rail=page.locator('.app-rail');
+  const reviewRail=page.locator('#rail-review');
+  await page.goto(url);
+  await rail.getByRole('tab',{name:'Разбор',exact:true}).click();
+  await page.locator('[data-deal-pool="table-pool"]').click();
+  await page.locator('[data-deal-review="pool-deal-a"]').click();
+  await expect(page.locator('body')).toHaveClass(/reviewing/);
+  const numbers=page.locator('.deal-numbers [data-deal-number]');
+  await expect(numbers).toHaveCount(2);
+  await expect(numbers).toHaveText(['1','2']);
+  await expect(page.locator('[data-deal-number="1"]')).toHaveAttribute('aria-current','true');
+  await expect(page.locator('[data-deal-number="2"]')).not.toHaveAttribute('aria-current','true');
+  await expect(reviewRail.locator('[data-deal-step="-1"]')).toBeDisabled();
+  await expect(reviewRail.locator('[data-deal-step="1"]')).toBeEnabled();
+  await reviewRail.locator('[data-deal-step="1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Итог раздачи');
+  await expect(reviewRail.locator('[data-deal-step="1"]')).toBeEnabled();
+  await reviewRail.locator('[data-deal-step="1"]').click();
+  const confirm=page.locator('dialog.app-confirm');
+  await expect(confirm).toBeVisible();
+  await expect(confirm.locator('#app-confirm-message')).toHaveText('Перейти от Раздачи 1 к Раздаче 2?');
+  await confirm.getByRole('button',{name:'Нет',exact:true}).click();
+  await expect(confirm).toHaveCount(0);
+  await expect.poll(()=>calls).toEqual(['pool-deal-a']);
+  await reviewRail.locator('[data-deal-step="1"]').click();
+  await confirm.getByRole('button',{name:'Да',exact:true}).click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 1 из 1');
+  await expect.poll(()=>calls).toEqual(['pool-deal-a','pool-deal-b']);
+  await expect(page.locator('[data-deal-number="2"]')).toHaveAttribute('aria-current','true');
+  await expect(reviewRail.locator('[data-deal-step="-1"]')).toBeEnabled();
+  await reviewRail.locator('[data-deal-step="-1"]').click();
+  await expect(confirm.locator('#app-confirm-message')).toHaveText('Перейти от Раздачи 2 к Раздаче 1?');
+  await confirm.getByRole('button',{name:'Да',exact:true}).click();
+  await expect(page.locator('.deal-position')).toHaveText('Итог раздачи');
+  await expect.poll(()=>calls).toEqual(['pool-deal-a','pool-deal-b','pool-deal-a']);
+  await expect(page.locator('[data-deal-number="1"]')).toHaveAttribute('aria-current','true');
+  await reviewRail.locator('[data-deal-step="-1"]').click();
+  await expect(page.locator('.deal-position')).toHaveText('Ход 1 из 1');
+  await expect(reviewRail.locator('[data-deal-step="-1"]')).toBeDisabled();
+  await expect(reviewRail.locator('[data-deal-step="1"]')).toBeEnabled();
+  await page.locator('[data-deal-number="2"]').click();
+  await expect(confirm.locator('#app-confirm-message')).toHaveText('Перейти от Раздачи 1 к Раздаче 2?');
+  await confirm.getByRole('button',{name:'Да',exact:true}).click();
+  await expect(page.locator('[data-deal-number="2"]')).toHaveAttribute('aria-current','true');
+  await expect.poll(()=>calls).toEqual(['pool-deal-a','pool-deal-b','pool-deal-a','pool-deal-b']);
+});
+
 test('deal review asks for the main player, keeps that seat at the bottom and switches it from the table header', async ({page}) => {
   const hands=(prefix:number)=>[0,1,2,3,4,5,6,7,8,9].map(i=>i+prefix);
   const names=['Аня','Боб','Вика'];

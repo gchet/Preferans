@@ -761,6 +761,77 @@ function renderGame() {
   }
   paintTable(v, null);
 }
+function dealPoolDealsSorted(deals: DealInfo[]): DealInfo[] {
+  return deals.slice().sort((a, b) => {
+    const ta = a.createdAt || a.finishedAt || 0;
+    const tb = b.createdAt || b.finishedAt || 0;
+    if (ta !== tb) return ta - tb;
+    const fa = a.finishedAt || 0;
+    const fb = b.finishedAt || 0;
+    if (fa !== fb) return fa - fb;
+    return a.id.localeCompare(b.id);
+  });
+}
+function dealReviewPoolInfo(r: DealReview): {deals: DealInfo[]; index: number} {
+  const table = r.deal.table || "";
+  const seen = new Set<string>();
+  const deals: DealInfo[] = [];
+  for (const d of dealList || []) {
+    if ((d.table || "") !== table || seen.has(d.id)) continue;
+    seen.add(d.id);
+    deals.push(d);
+  }
+  if (!seen.has(r.deal.id)) deals.push(r.deal);
+  const sorted = dealPoolDealsSorted(deals);
+  return {deals: sorted, index: sorted.findIndex(d => d.id === r.deal.id)};
+}
+function dealPoolTransition(r: DealReview, delta: number): {deal: DealInfo; from: number; to: number} | null {
+  const {deals, index} = dealReviewPoolInfo(r);
+  if (index < 0) return null;
+  const target = index + delta;
+  if (target < 0 || target >= deals.length) return null;
+  return {deal: deals[target], from: index + 1, to: target + 1};
+}
+function dealNumberColumnHTML(r: DealReview): string {
+  const {deals, index} = dealReviewPoolInfo(r);
+  if (!deals.length) return "";
+  const items = deals.map((d, i) => {
+    const current = i === index;
+    const number = i + 1;
+    const label = t("web.deals.deal_number", {p0: number});
+    const title = d.names?.length ? `${label} · ${d.names.join(" · ")}` : label;
+    return `<button type="button" class="deal-number" data-deal-jump="${esc(d.id)}" data-deal-number="${number}"${current ? ' aria-current="true"' : ""} aria-label="${esc(label)}" title="${esc(title)}">${number}</button>`;
+  }).join("");
+  return `<nav class="deal-numbers" aria-label="${esc(t("web.deals.deal_numbers"))}"><div class="deal-numbers-list">${items}</div></nav>`;
+}
+async function openReviewDeal(id: string, opts: {confirm?: {from: number; to: number}; seat?: number; initialStep?: "first" | "last"} = {}): Promise<boolean> {
+  if (opts.confirm) {
+    const ok = await confirmDialog(
+      t("web.deals.confirm_move", {p0: opts.confirm.from, p1: opts.confirm.to}),
+      t("web.deals.yes"),
+      t("web.deals.no"),
+      "primary",
+    );
+    if (!ok) return false;
+  }
+  const explicitSeat = opts.seat !== undefined && opts.seat >= 0;
+  const review = await rpc<DealReview>(
+    "deal-review",
+    explicitSeat ? {id, reviewSeat: opts.seat} : {id},
+  );
+  dealReview = review;
+  dealStep = opts.initialStep === "last" ? Math.max(0, review.steps.length - 1) : 0;
+  dealHint = null;
+  dealHintBusy = false;
+  dealHintSeat = null;
+  dealSeatPickerFromReview = false;
+  dealSeatPicker = !explicitSeat && !review.matched && dealReviewPlayers(review).length > 0;
+  const panel = document.querySelector<HTMLDialogElement>("#panel");
+  if (panel?.open) panel.close();
+  appTab = "review";
+  render();
+  return true;
+}
 function dealReviewPlayers(r: DealReview): DealReviewPlayer[] {
   const players = (r.players || []).map(p => ({...p}));
   if (players.length) return players.sort((a, b) => a.seat - b.seat);
@@ -939,8 +1010,9 @@ function paintTable(v: View, reviewStep: DealReviewStep | null) {
   const heading = review && reviewData
     ? `<section class="table-heading review-heading"><div><div class="heading-title"><h1>${esc(title)}</h1><small class="review-context">${esc((reviewData.deal.names || []).join(" · "))} · ${esc(t("web.deals.round", {p0: reviewData.deal.round}))} · ${esc(stages[v.stage] || v.stage)} · <span class="deal-position">${esc(dealReviewPosition(reviewData, reviewStep!))}</span></small></div><button type="button" class="quiet deal-main-seat" data-deal-seat-change title="${esc(t("web.deals.change_main"))}">${esc(t("web.deals.main_player", {p0: mainPlayer}))}</button><button type="button" class="quiet" data-deal-review-close>← ${t("web.deals.deals_back")}</button></div></section>`
     : `<section class="table-heading"><div><div class="heading-title"><h1>${v.stage === "lobby" ? t("web.main.text163") : esc(title)}</h1>${passReminder(v) ? `<small class="pass-reminder">${esc(passReminder(v))}</small>` : ""}</div><button data-panel="score">${tableProgress(v)}</button></div></section>`;
+  const dealNumbers = review && reviewData ? dealNumberColumnHTML(reviewData) : "";
   $("#app").innerHTML =
-    `${heading}
+    `${dealNumbers}${heading}
  <div class="playing-field ${v.players.length === 3 ? "three-player-table" : ""}"><section class="opponents">${other
    .map(
      ({ p, i }) =>
@@ -997,11 +1069,14 @@ function updateRail() {
   if (!r || !visible) return;
   const locked = dealSeatPicker || document.body.classList.contains('busy');
   const last = r.steps.length - 1;
+  const pool = dealReviewPoolInfo(r);
+  const hasPreviousDeal = pool.index > 0;
+  const hasNextDeal = pool.index >= 0 && pool.index < pool.deals.length - 1;
   const prev = group.querySelector<HTMLButtonElement>('[data-deal-step="-1"]');
   const next = group.querySelector<HTMLButtonElement>('[data-deal-step="1"]');
   const hint = group.querySelector<HTMLButtonElement>('[data-deal-hint]');
-  if (prev) prev.disabled = locked || dealStep <= 0;
-  if (next) next.disabled = locked || dealStep >= last;
+  if (prev) prev.disabled = locked || (dealStep <= 0 && !hasPreviousDeal);
+  if (next) next.disabled = locked || (dealStep >= last && !hasNextDeal);
   const step = r.steps[dealStep];
   if (hint) {
     hint.hidden = false;
@@ -1869,18 +1944,7 @@ document.addEventListener("click", (e) => {
   if (b.dataset.dealReview) {
     const id = b.dataset.dealReview;
     void run(async () => {
-      dealStep = 0;
-      dealHint = null;
-      dealHintBusy = false;
-      dealHintSeat = null;
-      dealSeatPickerFromReview = false;
-      const review = await rpc<DealReview>("deal-review", {id});
-      dealReview = review;
-      dealSeatPicker = !review.matched && dealReviewPlayers(review).length > 0;
-      const panel = document.querySelector<HTMLDialogElement>("#panel");
-      if (panel?.open) panel.close();
-      appTab = "review";
-      render();
+      await openReviewDeal(id);
     });
     return;
   }
@@ -1932,12 +1996,44 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.dataset.dealStep !== undefined && dealReview) {
-    const from = dealStep;
-    dealStep = Math.max(0, Math.min(dealReview.steps.length - 1, dealStep + Number(b.dataset.dealStep)));
-    dealHint = null;
-    dealHintBusy = false;
-    render();
-    if (dealStep > from && Number(b.dataset.dealStep) > 0) scheduleReviewHold(dealReview, dealStep);
+    const delta = Number(b.dataset.dealStep);
+    const current = dealReview;
+    const last = current.steps.length - 1;
+    const targetStep = dealStep + delta;
+    if (targetStep >= 0 && targetStep <= last) {
+      const from = dealStep;
+      dealStep = targetStep;
+      dealHint = null;
+      dealHintBusy = false;
+      render();
+      if (dealStep > from && delta > 0) scheduleReviewHold(current, dealStep);
+      return;
+    }
+    const move = dealPoolTransition(current, delta);
+    if (!move) return;
+    void run(async () => {
+      await openReviewDeal(move.deal.id, {
+        confirm: {from: move.from, to: move.to},
+        seat: current.seat,
+        initialStep: delta > 0 ? "first" : "last",
+      });
+    });
+    return;
+  }
+  if (b.dataset.dealJump !== undefined && dealReview) {
+    const id = b.dataset.dealJump;
+    const current = dealReview;
+    if (id === current.deal.id) return;
+    const info = dealReviewPoolInfo(current);
+    const target = info.deals.findIndex(d => d.id === id);
+    if (info.index < 0 || target < 0) return;
+    void run(async () => {
+      await openReviewDeal(id, {
+        confirm: {from: info.index + 1, to: target + 1},
+        seat: current.seat,
+        initialStep: "first",
+      });
+    });
     return;
   }
   if (b.dataset.dealStepTo !== undefined && dealReview) {

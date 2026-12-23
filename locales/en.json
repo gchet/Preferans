@@ -1022,5 +1022,10 @@
   "web.deals.next_move": "Next move",
   "web.deals.go_to_step": "Go to step {p0}",
   "web.deals.no_next_move": "This player has no more recorded moves.",
-  "web.deals.hint_error": "Could not get a hint: {p0}"
+  "web.deals.hint_error": "Could not get a hint: {p0}",
+  "web.deals.deal_numbers": "Pool deals",
+  "web.deals.deal_number": "Deal {p0}",
+  "web.deals.confirm_move": "Go from Deal {p0} to Deal {p1}?",
+  "web.deals.yes": "Yes",
+  "web.deals.no": "No"
 }

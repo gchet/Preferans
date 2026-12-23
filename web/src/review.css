@@ -421,3 +421,76 @@ body.at-table .review-area :is(button) {
     border-top: 1px solid var(--line);
   }
 }
+
+
+/* Vertical list of deal numbers in the current pool while reviewing. */
+.deal-numbers {
+  position: fixed;
+  left: calc(var(--rail-w) + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 35;
+  max-height: calc(100dvh - 110px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 6px 4px;
+  background: #0f151dcc;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  scrollbar-width: thin;
+}
+.deal-numbers-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.deal-number {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: #b7c3d2;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.deal-number:hover:enabled {
+  background: #1b2533;
+  color: #edf2f7;
+}
+.deal-number[aria-current="true"] {
+  background: #e2ddbf;
+  border-color: #e2ddbf;
+  color: #303a2e;
+  border-radius: 50%;
+}
+.deal-number:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+body.reviewing #app {
+  padding-left: max(36px, 46px);
+}
+@media (max-width: 700px) {
+  body.reviewing #app {
+    padding-left: 34px;
+  }
+  .deal-numbers {
+    left: calc(var(--rail-w) + 3px);
+    padding: 4px 2px;
+    border-radius: 11px;
+  }
+  .deal-number {
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+  }
+}
