@@ -464,7 +464,7 @@ func (a *App) localBotLocked(s *game.State, seat int, reason string) {
 	if reason != "" {
 		source = game.SourceForcedFallback
 	}
-	if (s.Stage == "play" && (s.Claim != nil || len(s.View(seat).Legal) > 1)) || s.Stage == "auction" || s.Stage == "discard" || s.Stage == "defend" {
+	if (s.Stage == "play" && (s.Claim != nil || len(s.View(seat).Legal) > 1)) || s.Stage == "auction" || s.Stage == "discard" || s.Stage == "defend" || s.Stage == "return" {
 		a.startLocalSearchLocked(s, seat, source)
 		return
 	}

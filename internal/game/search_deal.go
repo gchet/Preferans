@@ -18,6 +18,11 @@ type searchSampler struct {
 	// hand for the plausibility weights; discardKnown tells that the discard is not hidden.
 	playedBy     [4]uint32
 	discardKnown bool
+	// me is the deciding seat; defence and auction are what the seats declared, for the
+	// plausibility weights of the hidden defenders.
+	me      int
+	defence []int
+	auction []AuctionCall
 }
 
 func cardMask(cards []Card) uint32 {
@@ -36,7 +41,7 @@ func newSearchSampler(situation BotSituation) (*searchSampler, bool) {
 	if n != 3 && n != 4 {
 		return nil, false
 	}
-	d := &searchSampler{}
+	d := &searchSampler{me: v.Seat, defence: v.Defence, auction: situation.Auction}
 	d.base = searchPosition{dealer: -1, declarer: v.Declarer, turn: v.Turn, trickNo: v.TrickNo, allPass: v.AllPass}
 	if v.Contract != nil {
 		d.base.contract = *v.Contract
@@ -283,14 +288,57 @@ func (d *searchSampler) build(allocated [6]uint32, reversed bool) searchPosition
 // weighs tells whether the plausibility weights apply: the declarer's hand or discard is
 // hidden in a suit or no-trump contract played after the talon, and a weight is asked for.
 func (d *searchSampler) weighs(opt SearchOptions) bool {
-	if opt.Belief <= 0 && opt.DiscardBeta <= 0 {
-		return false
-	}
 	c := d.base.contract
 	if d.base.allPass || d.base.declarer < 0 || c.Misere || c.Suit < 0 || c.Suit > 4 {
 		return false
 	}
-	return d.capacity[d.base.declarer] > 0 || (d.capacity[5] > 0 && !c.NoTalon)
+	if (opt.Belief > 0 || opt.DiscardBeta > 0) && (d.capacity[d.base.declarer] > 0 || (d.capacity[5] > 0 && !c.NoTalon)) {
+		return true
+	}
+	if opt.DefenceSigma <= 0 && opt.DefenceBidSigma <= 0 {
+		return false
+	}
+	for seat := 0; seat < 4; seat++ {
+		if seat != d.base.declarer && seat != d.me && d.capacity[seat] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// defenceWeight says how plausible the hidden defenders' hands of a deal are, given what they
+// declared: a defender who whisted should hold some defensive strength and one who passed (or
+// took the half) little (DefenceSigma, DefenceTricks); and the calls each made in the auction
+// should fit his hand (DefenceBidSigma, see simAuctionWeight).
+func (d *searchSampler) defenceWeight(allocated [6]uint32, opt SearchOptions) float64 {
+	declarer := d.base.declarer
+	w := 1.0
+	var hidden [4]uint32
+	for seat := 0; seat < 4; seat++ {
+		if seat == declarer || seat == d.me || d.capacity[seat] == 0 {
+			continue
+		}
+		hidden[seat] = d.base.hands[seat] | allocated[seat] | d.playedBy[seat]
+		if opt.DefenceSigma <= 0 || seat >= len(d.defence) || d.defence[seat] == 0 {
+			continue
+		}
+		threshold := opt.DefenceTricks
+		if threshold <= 0 {
+			threshold = 3
+		}
+		strength := handTricks(simCards(hidden[seat]), d.base.contract.Suit)
+		whists := 1 / (1 + math.Exp(-(strength-threshold)/opt.DefenceSigma))
+		if d.defence[seat] != 2 {
+			whists = 1 - whists
+		}
+		w *= math.Max(whists, 1e-3)
+	}
+	if opt.DefenceBidSigma > 0 && len(d.auction) > 0 {
+		sim := DefaultSimOptions()
+		sim.BidSigma = opt.DefenceBidSigma
+		w *= simAuctionWeight(&sim, hidden, d.auction, d.me)
+	}
+	return w
 }
 
 // weight says how plausible a deal is, given that the declarer bid and played the contract:
@@ -334,6 +382,9 @@ func (d *searchSampler) weight(allocated [6]uint32, opt SearchOptions) float64 {
 		// exp(beta*(tricks(kept) - tricks(kept))) = 1 for the actual pair, so its probability
 		// among the pairs is 1/sum, and the weight against a uniform pair is pairs/sum.
 		w *= float64(pairs) / sum
+	}
+	if opt.DefenceSigma > 0 || opt.DefenceBidSigma > 0 {
+		w *= d.defenceWeight(allocated, opt)
 	}
 	return w
 }

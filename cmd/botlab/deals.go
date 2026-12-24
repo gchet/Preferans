@@ -34,9 +34,13 @@ import (
 // position without playing the deal out; the defaults keep it cheap.
 func runDeals(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: botlab deals list|export|label|eval [flags]")
+		return fmt.Errorf("usage: botlab deals fetch|list|export|label|eval [flags]")
 	}
 	switch args[0] {
+	case "fetch":
+		return runDealsFetch(args[1:])
+	case "whist":
+		return runDealsWhist(args[1:])
 	case "list":
 		return runDealsList(args[1:])
 	case "export":

@@ -60,6 +60,30 @@ type SimOptions struct {
 	// plays, and DefendSim is ignored (the pass is worth PassValue, zero by default). The
 	// application sets this from the host's setting; the lab sets it with ownwhist=1.
 	OwnWhist  bool
+	// OwnChoice, when set, lets a defender take "own" (half) on the defend or option
+	// stage and makes the first defender on the return stage compare a whist with leaving
+	// the own to the partner. The lab sets it with own=1; the application leaves it off.
+	OwnChoice bool
+	// OwnRisk is how many standard deviations of the sampled whist result the own must
+	// beat: a whist is chosen only when mean - OwnRisk*sigma is above the own value, so
+	// an uncertain whist (a wide spread, no sure trick) gives way to the guaranteed own.
+	OwnRisk  float64
+	// WhistVsZero decides a plain whist by the sign of the whist's own expected result, not by
+	// its difference from the pass. The pass is not worth zero (the scorer is relative), so this is
+	// kept only for the lab, to measure what the comparison with the pass is worth (whistzero=1).
+	WhistVsZero bool
+	// FirstMin is an extra margin, in points, that the first defender (the one who leads) must
+	// clear to whist on the defend stage: he opens blind, without the partner's card to go by.
+	FirstMin float64
+	// NoHalfPass makes the plain whist of OwnChoice (no half to take) beat the pass by the margin
+	// instead of beating zero. RetPass does the same for the return after a half.
+	NoHalfPass, RetPass bool
+	// WhistEndgame, when positive, plays the sampled deals of the whist decision out exactly once
+	// that many cards are left (30 is the whole deal); it replaces Endgame for this decision only.
+	WhistEndgame int
+	// PartnerTricks, when positive, makes a partner who has not answered yet whist in a sample
+	// only if handTricks of his sampled hand reaches it, instead of always whisting.
+	PartnerTricks float64
 	DefendSim float64
 	// UseEval takes every trick estimate of the bidding model from the trained hand evaluator
 	// (eval10) instead of handTricks. The lab sets it with eval10=1; the application leaves it
@@ -120,7 +144,7 @@ var simPassPenalty = [5]float64{0, 0, 1.0, 2.5, 6}
 
 // DefaultSimOptions returns the parameters that the lab found to be a plateau.
 func DefaultSimOptions() SimOptions {
-	return SimOptions{Samples: 60, Margin: 0, PassValue: 0, TopK: 12, WhistMin: 0}
+	return SimOptions{Samples: 60, Margin: 0, PassValue: 0, TopK: 12, WhistMin: 0, OwnRisk: 1}
 }
 
 // simTricks is the trick estimate the bidding model works with: the trained evaluator when the
@@ -420,7 +444,20 @@ func simBotCommand(ctx context.Context, situation BotSituation, options SearchOp
 // bool is false when the stage is not covered or the context ends; the caller then
 // passes.
 func SimWhistCommand(ctx context.Context, v View, seed int64, samples int) (Command, int, bool) {
+	return simWhistCommand(ctx, v, seed, samples, false)
+}
+
+// simWhistCommand is SimWhistCommand with the half whist: ownChoice lets a second defender
+// take it on the defend stage and decides the first defender's return (see SimOptions.OwnChoice).
+func simWhistCommand(ctx context.Context, v View, seed int64, samples int, ownChoice bool) (Command, int, bool) {
 	opt := DefaultSimOptions()
+	opt.OwnChoice = ownChoice
+	// The plain whist and the return have to beat the pass, not zero.
+	opt.NoHalfPass, opt.RetPass = ownChoice, ownChoice
+	if ownChoice {
+		// no spread is subtracted from the whist: with it the bot all but stopped whisting
+		opt.OwnRisk = 0
+	}
 	opt.Samples = 100
 	opt.Belief = 0.7
 	if samples > opt.Samples {
@@ -676,7 +713,10 @@ func simDiscardRanking(ctx context.Context, opt *SimOptions, v View, seed int64)
 // found no gain yet (the sampled hands ignore what the bidding revealed), so the
 // application does not use it.
 func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command, bool) {
-	if v.Stage != "defend" || v.Contract == nil || v.Contract.Misere || len(v.Hand) != 10 {
+	if v.Contract == nil || v.Contract.Misere || len(v.Hand) != 10 {
+		return Command{}, false
+	}
+	if v.Stage != "defend" && !opt.OwnChoice {
 		return Command{}, false
 	}
 	canWhist, canPass := false, false
@@ -689,6 +729,9 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 	}
 	e := newSimEvaluator(v, seed)
 	e.endgame = opt.Endgame
+	if opt.WhistEndgame > 0 {
+		e.endgame = opt.WhistEndgame
+	}
 	me, declarer := v.Seat, v.Declarer
 	partner := -1
 	for _, seat := range e.active {
@@ -701,15 +744,18 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 	}
 	mine := simMask(v.Hand)
 	partnerDefence := 2
-	if opt.PartnerPass {
+	if v.Stage == "return" {
+		partnerDefence = 3
+	} else if opt.PartnerPass {
 		partnerDefence = 1
 	}
-	if len(v.Defence) > partner && v.Defence[partner] == 1 {
+	if v.Stage != "return" && len(v.Defence) > partner && v.Defence[partner] == 1 {
 		partnerDefence = 1
-	} else if len(v.Defence) > partner && v.Defence[partner] == 2 {
+	} else if v.Stage != "return" && len(v.Defence) > partner && v.Defence[partner] == 2 {
 		partnerDefence = 2
 	}
-	var whist, pass, weight float64
+	partnerOpen := v.Stage != "return" && !opt.PartnerPass && !(len(v.Defence) > partner && (v.Defence[partner] == 1 || v.Defence[partner] == 2))
+	var whist, whistSq, pass, weight float64
 	for s := 0; s < opt.Samples; s++ {
 		if ctx.Err() != nil {
 			return Command{}, false
@@ -724,10 +770,21 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 			continue
 		}
 		taken := e.playout(hands, *v.Contract, declarer)
+		sampleDefence := partnerDefence
+		if partnerOpen && opt.PartnerTricks > 0 && handTricks(simCards(hands[partner]), v.Contract.Suit) < opt.PartnerTricks {
+			sampleDefence = 1
+		}
 		var def [4]int
-		def[partner] = partnerDefence
+		def[partner] = sampleDefence
+		if v.Stage == "return" {
+			// A whist cancels the partner's own, so the partner passes in the whist branch.
+			def[partner] = 1
+		}
 		def[me] = 2
-		whist += w * e.score(*v.Contract, declarer, taken, def)[me]
+		x := e.score(*v.Contract, declarer, taken, def)[me]
+		whist += w * x
+		whistSq += w * x * x
+		def[partner] = sampleDefence
 		def[me] = 1
 		pass += w * e.score(*v.Contract, declarer, taken, def)[me]
 		weight += w
@@ -735,7 +792,73 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 	if weight == 0 {
 		return Command{}, false
 	}
-	if (whist-pass)/weight > opt.WhistMin {
+	mean := whist / weight
+	passMean := pass / weight
+	margin := opt.WhistMin
+	if v.Stage == "defend" && opt.FirstMin != 0 {
+		for k := 1; k <= len(v.Players); k++ {
+			seat := (declarer + k) % len(v.Players)
+			active := false
+			for _, a := range e.active {
+				active = active || a == seat
+			}
+			if active {
+				if seat == me {
+					margin += opt.FirstMin
+				}
+				break
+			}
+		}
+	}
+	if opt.OwnChoice {
+		variance := whistSq/weight - mean*mean
+		if variance < 0 {
+			variance = 0
+		}
+		edge := mean - opt.OwnRisk*math.Sqrt(variance)
+		if v.Stage == "return" {
+			// Re-whistle when the whist is worth it on the mean, even if it was passed
+			// for lack of a sure opening lead: the pass did not mean "no whist".
+			value := mean
+			if opt.RetPass {
+				value = mean - passMean
+			}
+			if value > opt.WhistMin {
+				return Command{Action: "whist"}, true
+			}
+			return Command{Action: "pass"}, true
+		}
+		if hasAction(v, "half") {
+			var def [4]int
+			def[me], def[partner] = 3, 1
+			own := e.score(*v.Contract, declarer, [4]int{}, def)[me]
+			threshold := edge
+			if v.Stage == "option" {
+				// Re-whistling after the partner has whisted: the mean decides, not the
+				// sure lead the first whist was held to.
+				threshold = mean
+			}
+			if threshold > own+opt.WhistMin {
+				return Command{Action: "whist"}, true
+			}
+			return Command{Action: "half"}, true
+		}
+		value := edge
+		if opt.NoHalfPass {
+			value = edge - passMean
+		}
+		if value > margin {
+			return Command{Action: "whist"}, true
+		}
+		return Command{Action: "pass"}, true
+	}
+	if opt.WhistVsZero {
+		if mean > opt.WhistMin {
+			return Command{Action: "whist"}, true
+		}
+		return Command{Action: "pass"}, true
+	}
+	if (whist-pass)/weight > margin {
 		return Command{Action: "whist"}, true
 	}
 	return Command{Action: "pass"}, true

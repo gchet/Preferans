@@ -39,6 +39,9 @@ func labWhistSim(opt *LabSim) LabHook {
 //	escape=1             value a six or a seven no worse than the "without three" exit
 //	claim=1              the declarer claims all remaining tricks when its cards make them sure
 //	enum=N               list and search every deal when there are at most N (late game)
+//	pdef=S               weigh deals by the hidden defenders' whist or pass (width S in tricks)
+//	pdeft=T              the defensive strength (handTricks) at which a defender whists as often as not (3)
+//	pbid=S               weigh deals by the hidden defenders' calls in the auction (width S in tricks)
 //	pbelief=S            weigh deals by how well the declarer's whole hand fits the contract (width S in tricks)
 //	pdiscard=B           weigh deals by how likely the declarer kept the stronger hand when discarding (sharpness B)
 //	whist=base|first|always|sim
@@ -61,6 +64,16 @@ func labWhistSim(opt *LabSim) LabHook {
 //	streakexit=1         the pass-value model respects the pass-exit level: after a raspasy a
 //	                     later seat enters at the pass-exit level, not at six, as the rules say
 //	ownwhist=1           the bid-side model assumes the bot whists when defending (default: it passes, so the defence is worth nothing and defendsim is inert)
+//	own=1                a defender takes "own" (half) when it is offered, and the first defender
+//	                     on return compares a whist with leaving the own to the partner
+//	wend=N               the whist decision plays the sampled deals out exactly from N cards left (30: whole deal)
+//	wpartner=T           a partner who has not answered whists in a sample only if his handTricks reach T
+//	firstmin=D           the first defender whists only when he clears D more points than usual
+//	nohalfpass=1         with own=1, a plain whist must beat the pass, not zero (lab only)
+//	retpass=1            with own=1, the return after a half must beat the pass, not zero (lab only)
+//	whistzero=1          decide a plain whist by its own result against zero, not against the pass (lab only)
+//	ownrisk=K            how many standard deviations of the sampled whist the own must beat
+//	                     (default 1: an uncertain whist gives way to the guaranteed own)
 //	defendsim=W          value passing by simulating the defence of the contract already bid (1 = fully)
 //	bidsigma=S           weigh sampled deals by how likely the other seats' calls were for their hands (tricks)
 //	passrisk=Q           value a pass into a dearer raspasy at the Q-th quantile of the sampled results
@@ -150,6 +163,22 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Sim.BidRisk = number
 		case "ownwhist":
 			p.Sim.OwnWhist = number != 0
+		case "own":
+			p.Sim.OwnChoice = number != 0
+		case "wend":
+			p.Sim.WhistEndgame = int(number)
+		case "wpartner":
+			p.Sim.PartnerTricks = number
+		case "firstmin":
+			p.Sim.FirstMin = number
+		case "nohalfpass":
+			p.Sim.NoHalfPass = number != 0
+		case "retpass":
+			p.Sim.RetPass = number != 0
+		case "whistzero":
+			p.Sim.WhistVsZero = number != 0
+		case "ownrisk":
+			p.Sim.OwnRisk = number
 		case "oldtie":
 			p.Search.LegacyTie = number != 0
 		case "early":
@@ -160,6 +189,12 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Search.ClaimAll = number != 0
 		case "enum":
 			p.Search.Enumerate = int(number)
+		case "pdef":
+			p.Search.DefenceSigma = number
+		case "pdeft":
+			p.Search.DefenceTricks = number
+		case "pbid":
+			p.Search.DefenceBidSigma = number
 		case "pbelief":
 			p.Search.Belief = number
 		case "pdiscard":

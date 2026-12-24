@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -143,6 +144,8 @@ func runEval(args []string) error {
 	ySpec := fs.String("y", "base", "policy Y")
 	name := fs.String("name", "", "run name (default: eval-<time>)")
 	dir := fs.String("dir", ".lab", "lab directory")
+	resume := fs.Bool("resume", false, "continue the run -name from its games.jsonl (same players, deals, first, X and Y)")
+	stopFile := fs.String("stopfile", "", "pause the run, keeping the finished games, once this file exists; -resume continues it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -170,17 +173,45 @@ func runEval(args []string) error {
 		runName = "eval-" + started.Format("20060102-150405")
 	}
 	runDir := filepath.Join(*dir, "runs", runName)
-	if _, err := os.Stat(runDir); err == nil {
-		return fmt.Errorf("run %q already exists in %s; choose another -name", runName, runDir)
+	var prior runParams
+	results := map[job]gameRow{}
+	if *resume {
+		data, err := os.ReadFile(filepath.Join(runDir, "params.json"))
+		if err == nil {
+			err = json.Unmarshal(data, &prior)
+		}
+		if err != nil {
+			return fmt.Errorf("cannot resume run %q: %v", runName, err)
+		}
+		if prior.Command != "eval" || prior.Players != *players || prior.Deals != *deals || prior.First != *first || prior.X != *xSpec || prior.Y != *ySpec {
+			return fmt.Errorf("cannot resume run %q: players, deals, first, X and Y must be the same as in the run", runName)
+		}
+		started = prior.Started
+		if err := loadGames(filepath.Join(runDir, "games.jsonl"), results); err != nil {
+			return err
+		}
+	} else {
+		if _, err := os.Stat(runDir); err == nil {
+			return fmt.Errorf("run %q already exists in %s; choose another -name", runName, runDir)
+		}
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			return err
+		}
 	}
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		return err
-	}
-	logFile, err := os.Create(filepath.Join(runDir, "log.txt"))
+	segment := time.Now()
+	elapsed := func() time.Duration { return time.Duration(prior.Seconds*float64(time.Second)) + time.Since(segment) }
+	os.Remove(filepath.Join(runDir, "paused"))
+	logFile, err := os.OpenFile(filepath.Join(runDir, "log.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
 	defer logFile.Close()
+	gamesFile, err := os.OpenFile(filepath.Join(runDir, "games.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer gamesFile.Close()
+	gamesEnc := json.NewEncoder(gamesFile)
 	logf := func(format string, a ...any) {
 		line := fmt.Sprintf(format, a...)
 		fmt.Println(line)
@@ -188,21 +219,21 @@ func runEval(args []string) error {
 	}
 	params := runParams{Command: "eval", Name: runName, Players: *players, Deals: *deals, First: *first, Workers: *workers,
 		X: *xSpec, Y: *ySpec, Commit: gitCommit(), GoVersion: runtime.Version(), Started: started, Unit: "points = numerator/(10*players)"}
+	if *resume {
+		params.Commit = prior.Commit
+		logf("resuming run %s: %d of %d games are done, %s of work so far", runName, len(results), *deals*2, elapsed().Round(time.Second))
+	}
 	writeJSON(filepath.Join(runDir, "params.json"), params)
 	logf("run %s: X=%q Y=%q players=%d deals=%d workers=%d commit=%s", runName, *xSpec, *ySpec, *players, *deals, *workers, params.Commit)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	type job struct {
-		seed int64
-		swap bool
-	}
 	jobs := make(chan job)
-	results := map[job]game.LabResult{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var done atomic.Int64
+	done.Store(int64(len(results)))
 	total := int64(*deals) * 2
 	step := max(1, total/20)
 	for w := 0; w < *workers; w++ {
@@ -220,19 +251,36 @@ func runEval(args []string) error {
 				}
 				policies[0] = seat0
 				result := game.PlayLabDeal(*players, j.seed, policies)
+				row := gameRow{Seed: j.seed, Swap: j.swap, Kind: result.Kind}
+				if result.Err != nil {
+					row.Err = result.Err.Error()
+				} else {
+					row.Points = result.Points(0)
+				}
 				mu.Lock()
-				results[j] = result
+				results[j] = row
+				gamesEnc.Encode(gameRecord{Seed: row.Seed, Swap: row.Swap, Kind: row.Kind, Points: row.Points, Err: row.Err})
 				mu.Unlock()
 				if n := done.Add(1); n%step == 0 || n == total {
-					logf("  %d/%d games, %s elapsed", n, total, time.Since(started).Round(time.Second))
+					logf("  %d/%d games, %s elapsed", n, total, elapsed().Round(time.Second))
 				}
 			}
 		}()
 	}
+paused := false
 feed:
 	for d := 0; d < *deals; d++ {
 		seed := int64(*first + d + 1)
 		for _, swap := range []bool{false, true} {
+			if _, ok := results[job{seed, swap}]; ok {
+				continue
+			}
+			if *stopFile != "" {
+				if _, err := os.Stat(*stopFile); err == nil {
+					paused = true
+					break feed
+				}
+			}
 			select {
 			case jobs <- job{seed, swap}:
 			case <-ctx.Done():
@@ -242,6 +290,14 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
+	if paused {
+		params.Seconds = elapsed().Seconds()
+		params.Finished = len(results) / 2
+		writeJSON(filepath.Join(runDir, "params.json"), params)
+		os.WriteFile(filepath.Join(runDir, "paused"), []byte(time.Now().Format(time.RFC3339)), 0o644)
+		logf("paused: %d of %d games are kept in games.jsonl; continue with -resume", len(results), *deals*2)
+		return nil
+	}
 	params.Interrupted = ctx.Err() != nil
 
 	diffs := map[string][]float64{}
@@ -259,11 +315,11 @@ feed:
 		if !aok || !bok {
 			continue
 		}
-		if a.Err != nil || b.Err != nil {
+		if a.Err != "" || b.Err != "" {
 			failures = append(failures, fmt.Sprintf("seed %d: %v %v", seed, a.Err, b.Err))
 			continue
 		}
-		diff := a.Points(0) - b.Points(0)
+		diff := a.Points - b.Points
 		diffs["all"] = append(diffs["all"], diff)
 		diffs[a.Kind] = append(diffs[a.Kind], diff)
 		perDeal = append(perDeal, dealRow{Seed: seed, Kind: "all", Diff: diff})
@@ -290,7 +346,7 @@ feed:
 		}
 		logf("FAILED %s", f)
 	}
-	params.Seconds = time.Since(started).Seconds()
+	params.Seconds = elapsed().Seconds()
 	writeJSON(filepath.Join(runDir, "params.json"), params)
 	writeJSON(filepath.Join(runDir, "metrics.json"), stats)
 	// Per-deal results let two runs over the same seeds be compared deal by deal, which is
@@ -316,6 +372,52 @@ feed:
 		return fmt.Errorf("%d deals failed", len(failures))
 	}
 	return nil
+}
+
+type job struct {
+	seed int64
+	swap bool
+}
+
+// gameRow is what the eval keeps of a finished game: the points of seat 0 and the deal kind.
+type gameRow struct {
+	Seed   int64
+	Swap   bool
+	Kind   string
+	Points float64
+	Err    string
+}
+
+// gameRecord is a gameRow as one line of games.jsonl, written as each game finishes so that a
+// paused or killed run can be continued with -resume.
+type gameRecord struct {
+	Seed   int64   `json:"seed"`
+	Swap   bool    `json:"swap"`
+	Kind   string  `json:"kind"`
+	Points float64 `json:"points"`
+	Err    string  `json:"err,omitempty"`
+}
+
+// loadGames reads games.jsonl into results; a half-written last line is ignored.
+func loadGames(path string, results map[job]gameRow) error {
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 1<<20), 1<<20)
+	for scanner.Scan() {
+		var r gameRecord
+		if json.Unmarshal(scanner.Bytes(), &r) != nil {
+			continue
+		}
+		results[job{r.Seed, r.Swap}] = gameRow{Seed: r.Seed, Swap: r.Swap, Kind: r.Kind, Points: r.Points, Err: r.Err}
+	}
+	return scanner.Err()
 }
 
 func summarize(kind string, values []float64) stat {

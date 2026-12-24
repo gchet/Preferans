@@ -23,6 +23,8 @@ type LabSearch struct {
 	ClaimAll    bool
 	Belief      float64
 	DiscardBeta float64
+	// DefenceSigma, DefenceTricks and DefenceBidSigma are the search options of the same names.
+	DefenceSigma, DefenceTricks, DefenceBidSigma float64
 }
 
 // LabContext is what a hook may look at when it decides. State is the
@@ -134,7 +136,8 @@ func (p LabPolicy) search(situation BotSituation, seed int64) Command {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.Search.Msec)*time.Millisecond)
 	defer cancel()
 	command, _ := SearchBotCommand(ctx, situation, SearchOptions{Samples: p.Search.Samples, ExactCards: p.Search.ExactCards, Seed: seed,
-		LegacyTie: p.Search.LegacyTie, EarlyExit: p.Search.EarlyExit, ClaimAll: p.Search.ClaimAll, Enumerate: p.Search.Enumerate, Belief: p.Search.Belief, DiscardBeta: p.Search.DiscardBeta})
+		LegacyTie: p.Search.LegacyTie, EarlyExit: p.Search.EarlyExit, ClaimAll: p.Search.ClaimAll, Enumerate: p.Search.Enumerate, Belief: p.Search.Belief, DiscardBeta: p.Search.DiscardBeta,
+			DefenceSigma: p.Search.DefenceSigma, DefenceTricks: p.Search.DefenceTricks, DefenceBidSigma: p.Search.DefenceBidSigma})
 	return command
 }
 

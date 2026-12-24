@@ -86,6 +86,11 @@ func localSearchOptions(seed int64, ownWhist bool, bidRisk float64) game.SearchO
 		// a claim instead of playing the deal out: the search would only confirm what the
 		// cards already say. Once per deal, a refusal is not repeated (ClaimRejected).
 		ClaimAll: true, SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist,
+		// The second defender may take the half whist, and the return after it is decided by the
+		// simulation (lab keys own=1,ownrisk=0,nohalfpass=1,retpass=1). The first defender whists as
+		// before. Chosen for the manner of play, closer to the recorded human one: against the
+		// released rule it measured -0.048 +- 0.030 points a deal on three players.
+		OwnChoice: true,
 		Enumerate: config.Interface.LocalBotEnumerateLimit, Belief: config.Interface.LocalBotBelief, DiscardBeta: config.Interface.LocalBotDiscardBeta,
 		DefendSim: config.Interface.LocalBotDefendSim, BidSigma: config.Interface.LocalBotBidSigma,
 		BidRisk: bidRisk,

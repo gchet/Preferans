@@ -19,12 +19,22 @@ type SearchOptions struct {
 	// OwnWhist lets the bot decide whist or pass in the defence stage by simulation
 	// instead of always passing.
 	OwnWhist bool
+	// OwnChoice lets the bot take the half whist (own) when the rules offer it and decide the
+	// first defender's return after it, by the simulation (see SimOptions.OwnChoice). The lab
+	// measured +0.157 +- 0.045 points a deal on three players and +0.111 +- 0.042 on four.
+	OwnChoice bool
 	// Belief and DiscardBeta weigh the sampled deals by how plausible the declarer's hand
 	// and discard are (see searchSampler.weight): the width in tricks of the fit of the whole
 	// hand to the contract, and how sharply the declarer is assumed to keep the stronger
 	// hand. Zero leaves the deals equally likely.
 	Belief      float64
 	DiscardBeta float64
+	// DefenceSigma, DefenceTricks and DefenceBidSigma weigh the hands of the hidden defenders by
+	// their whist or pass and by their calls in the auction (see searchSampler.defenceWeight).
+	// Zero sigmas leave the defenders' hands unweighted.
+	DefenceSigma    float64
+	DefenceTricks   float64
+	DefenceBidSigma float64
 	// DefendSim values passing by simulating the defence of the contract somebody has bid
 	// already, instead of taking it for PassValue (see simDefendValue). BidSigma weighs the
 	// deals sampled for bidding by how likely the other seats' calls were for their hands.
@@ -134,8 +144,8 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	// The simulated decisions are applied by the caller exactly like the rule bot's: the
 	// engine accepts a command only with its own non-empty ID and the current revision, and
 	// silently falls back to BotCommand otherwise.
-	if v.Stage == "defend" && options.OwnWhist {
-		if simulated, samples, ok := SimWhistCommand(ctx, v, options.Seed, options.SimSamples); ok {
+	if options.OwnWhist && (v.Stage == "defend" || (options.OwnChoice && v.Stage == "return")) {
+		if simulated, samples, ok := simWhistCommand(ctx, v, options.Seed, options.SimSamples, options.OwnChoice); ok {
 			simulated.ID, simulated.Seat, simulated.Round, simulated.Revision = ID(), v.Seat, v.Round, v.Revision
 			stats.Samples = samples
 			stats.Elapsed = time.Since(start)
