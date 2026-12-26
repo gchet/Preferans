@@ -23,17 +23,25 @@ type AIKey struct {
 type AISettings struct {
 	ReviewResponses bool       `json:"reviewResponses"`
 	PromptLanguage  string     `json:"promptLanguage"`
+	Conversation    bool       `json:"conversation"`
 	Models          []ai.Model `json:"models"`
 	Keys            []AIKey    `json:"keys"`
 	TimeoutSeconds  int        `json:"timeoutSeconds"`
 }
 type aiState struct {
-	client    ai.Client
-	transfer  *aiTransfer
-	settings  AISettings
-	encrypted map[string]string
-	review    *AIReview
-	pending   *aiRequest
+	client       ai.Client
+	transfer     *aiTransfer
+	settings     AISettings
+	encrypted    map[string]string
+	review       *AIReview
+	pending      *aiRequest
+	convPending  *conversationRequest
+	convLastAt   time.Time
+	remarkLastAt time.Time
+	convCounter  int
+	voiceCache   []voiceCacheEntry
+	deaf         map[int]bool // seats of the bots whose microphone is switched off
+	quotaUntil   map[string]time.Time // models that answered 429 are left alone until then
 }
 type aiRequest struct {
 	review   bool
@@ -48,9 +56,6 @@ type aiRequest struct {
 func aiError(code string) error { key := "go.ai." + code; return locales.Errorf(key) }
 func (a *App) initAI() {
 	a.ai.settings = AISettings{PromptLanguage: "ru", Models: []ai.Model{}, Keys: []AIKey{}, TimeoutSeconds: 10}
-	if !config.AIEnabled {
-		return
-	}
 	var settings AISettings
 	if a.config.Load("ai-settings", &settings) == nil {
 		a.ai.settings = settings
@@ -80,6 +85,7 @@ func (a *App) initAI() {
 	if a.ai.encrypted == nil {
 		a.ai.encrypted = map[string]string{}
 	}
+	a.loadVoiceCacheLocked()
 }
 func (a *App) SetSecretCipher(cipher secrets.Cipher) {
 	a.mu.Lock()
@@ -98,9 +104,6 @@ func (a *App) AISettings() AISettings {
 	return s
 }
 func (a *App) modelLocked(id string) (ai.Model, bool) {
-	if !config.AIEnabled {
-		return ai.Model{}, false
-	}
 	for _, m := range a.ai.settings.Models {
 		if m.ID == id {
 			return m, true
@@ -109,32 +112,36 @@ func (a *App) modelLocked(id string) (ai.Model, bool) {
 	return ai.Model{}, false
 }
 func (a *App) SaveAISettings(settings AISettings) error {
-	if !config.AIEnabled {
-		return aiError("build-disabled")
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if settings.TimeoutSeconds < 1 || settings.TimeoutSeconds > 120 {
 		return aiError("timeout")
 	}
-	if settings.PromptLanguage != "en" && settings.PromptLanguage != "ru" && settings.PromptLanguage != "" {
-		return aiError("prompt-language")
-	}
-	if settings.PromptLanguage == "" {
-		settings.PromptLanguage = "ru"
-	}
-	aliases, ids := map[string]bool{}, map[string]bool{}
+	aliases, ids, same := map[string]bool{}, map[string]bool{}, map[ai.Model]bool{}
 	for i, m := range settings.Models {
 		m.Alias = strings.TrimSpace(m.Alias)
 		m.Model = strings.TrimSpace(m.Model)
 		m.URL = strings.TrimSpace(m.URL)
+		m.TTSModel = strings.TrimSpace(m.TTSModel)
+		m.VoiceName = strings.TrimSpace(m.VoiceName)
 		if err := m.Validate(); err != nil {
 			return aiError(err.Error())
 		}
 		alias := strings.ToLower(m.Alias)
-		if aliases[alias] || ids[m.ID] {
+		if strings.Contains(strings.ToLower(m.Model), "-tts") {
+			// a TTS model only turns text into sound: it can neither hear nor write a remark
+			return aiError("tts-as-chat")
+		}
+		if m.ConversationOnly && m.TTSModel == "" && googleModel(m.URL) {
+			m.TTSModel = defaultTTSModel
+		}
+		// the same model twice under two names is a duplicate too
+		twin := m
+		twin.ID, twin.Alias = "", ""
+		if aliases[alias] || ids[m.ID] || (twin.Model != "" && same[twin]) {
 			return aiError("duplicate")
 		}
+		same[twin] = true
 		aliases[alias] = true
 		ids[m.ID] = true
 		if m.KeyID != "" {
@@ -181,9 +188,6 @@ func (a *App) SaveAISettings(settings AISettings) error {
 
 // Key material never leaves this method through a status or settings response.
 func (a *App) SaveAIKey(id, name, value string) (string, error) {
-	if !config.AIEnabled {
-		return "", aiError("build-disabled")
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	name = strings.TrimSpace(name)
@@ -250,9 +254,6 @@ func (a *App) SaveAIKey(id, name, value string) (string, error) {
 	return id, nil
 }
 func (a *App) DeleteAIKey(id string) error {
-	if !config.AIEnabled {
-		return aiError("build-disabled")
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, m := range a.ai.settings.Models {
@@ -292,7 +293,7 @@ func (a *App) updateBotNamesLocked(s *game.State) bool {
 			continue
 		}
 		name := locales.Format("go.internal.app.app.text008", i)
-		if config.AIEnabled && p.BotModel != "" {
+		if p.BotModel != "" {
 			if m, ok := a.modelLocked(p.BotModel); ok {
 				name += " " + m.Alias
 			} else {
@@ -310,9 +311,6 @@ func (a *App) updateBotNamesLocked(s *game.State) bool {
 	return changed
 }
 func (a *App) AssignBot(seat int, model string) error {
-	if !config.AIEnabled {
-		return aiError("build-disabled")
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.saved.State
@@ -347,6 +345,10 @@ func (a *App) cancelAILocked() {
 		a.ai.pending.cancel()
 		a.ai.pending = nil
 	}
+	if a.ai.convPending != nil {
+		a.ai.convPending.cancel()
+		a.ai.convPending = nil
+	}
 }
 func (a *App) checkAIRequestLocked() {
 	r := a.ai.pending
@@ -359,7 +361,7 @@ func (a *App) botActionLocked(s *game.State, seat int) {
 	if a.appearance.debugPhase(s.Stage) && a.debugBotPermit != debugBotKey(s) {
 		return
 	}
-	if !config.AIEnabled || a.rooms.config.Current == localRoomID {
+	if a.rooms.config.Current == localRoomID {
 		a.localBotLocked(s, seat, "")
 		return
 	}
@@ -367,7 +369,7 @@ func (a *App) botActionLocked(s *game.State, seat int) {
 		return
 	}
 	m, ok := a.modelLocked(s.Players[seat].BotModel)
-	if !ok || (s.DebugBots != "" && s.Stage == "auction") {
+	if !ok || m.ConversationOnly || (s.DebugBots != "" && s.Stage == "auction") {
 		a.localBotLocked(s, seat, "")
 		return
 	}
@@ -388,7 +390,7 @@ func (a *App) botActionLocked(s *game.State, seat int) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.ai.settings.TimeoutSeconds)*time.Second)
 	request := &aiRequest{table: s.ID, revision: s.Revision, seat: seat, cancel: cancel, started: time.Now()}
 	request.review = a.appearance.debugPhase(s.Stage) && a.ai.settings.ReviewResponses
-	request.language = a.ai.settings.PromptLanguage
+	request.language = a.promptLanguageLocked()
 	a.ai.pending = request
 	a.broadcastLocked()
 	a.logLocked("%s", locales.Format("go.ai.request", s.Players[seat].Name, s.Stage))
@@ -400,8 +402,16 @@ func (a *App) botActionLocked(s *game.State, seat int) {
 
 func (a *App) viewWithAILocked(seat int) game.View {
 	v := a.saved.State.View(seat)
-	enabled := config.AIEnabled && a.rooms.config.Current != localRoomID
+	enabled := a.rooms.config.Current != localRoomID
 	v.HostAIEnabled = &enabled
+	if a.aiVoiceAvailableLocked() {
+		v.AIVoiceBots = true
+		for i, p := range v.Players {
+			if p.Bot && a.ai.deaf[i] {
+				v.AIDeafBots = append(v.AIDeafBots, i)
+			}
+		}
+	}
 	if seat == 0 {
 		v.DebugWaitingSeat = a.debugWaitingLocked()
 	}
@@ -426,9 +436,6 @@ func (a *App) viewWithAILocked(seat int) game.View {
 // Older hosts omit the field and retain the previous local-build behaviour.
 func (a *App) aiEnabledLocked() bool {
 	if a.rooms.config.Current == localRoomID {
-		return false
-	}
-	if !config.AIEnabled {
 		return false
 	}
 	if a.saved.State != nil {

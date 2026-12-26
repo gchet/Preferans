@@ -30,7 +30,7 @@ import {historyTotals, type HistoryEntry} from './history';
 import {defaultRules, rulesForm, readRules, rulesSummary, type TableRules} from './rules';
 import { cardDrag } from "./card-drag";
 import { ordered, face, poolDrawing, remainingMinutes, toothPath } from "./table-art";
-import { VoiceChat, voiceIcon, type VoicePath } from './voice';
+import { VoiceChat, voiceIcon, botVoiceIcons, allBotsVoiceIcons, soloMicIcon, type VoicePath } from './voice';
 import {confirmDialog} from './confirm-dialog';
 import {RoomUI,roomVoice,type RoomStatus} from './rooms';
 import './rooms.css';
@@ -62,6 +62,7 @@ interface Ledger {
 }
 interface View {
   aiReviewSeat?: number;
+  aiVoiceBots?: boolean; aiDeafBots?: number[];
   debugBotSeat?: number;
   debugWaitingSeat?: number;
   botThinking?: {seat:number; startedAt:number};
@@ -127,6 +128,8 @@ interface Status extends RoomStatus {
   update?: UpdateInfo;
   aiReview?: AIReview;
   aiEnabled?: boolean;
+  aiVoice?: boolean;
+  aiControl?: boolean;
   dealTokenSet?: boolean;
   logPath?: string;
   logSize?: number;
@@ -306,6 +309,16 @@ function tableVoiceIcon(seat:number,own:boolean) {
   const id=status.room?.table?.players[seat];
   const slot=status.room?.members.find(m=>m.id===id)?.slot;
   return voiceIcon(slot ?? seat,own);
+}
+// what the voice module needs about the talking bots
+function botTalk(s: {view?: View | null; aiControl?: boolean}) {
+  const view = s.view;
+  return {control: !!s.aiControl, seat: view?.seat ?? 0, deaf: view?.aiDeafBots || [],
+    bots: view?.aiVoiceBots ? view.players.flatMap((p, i) => p.bot ? [i] : []) : []};
+}
+function ownBotIcons(v: View) {
+  if (!v.aiVoiceBots || !v.players.some(p => p.bot)) return '';
+  return (soloWithBots(v) ? soloMicIcon(v.seat) : '') + allBotsVoiceIcons();
 }
 function soloWithBots(view: View | null) {
   return !!view && view.players.filter(p => !p.bot).length === 1;
@@ -1016,7 +1029,7 @@ function paintTable(v: View, reviewStep: DealReviewStep | null) {
  <div class="playing-field ${v.players.length === 3 ? "three-player-table" : ""}"><section class="opponents">${other
    .map(
      ({ p, i }) =>
-       `<article data-seat="${i}" class="player ${(i-v.seat+v.players.length)%v.players.length === 1 ? 'player-left' : 'player-right'} ${v.players.length === 4 && (i - v.seat + 4) % 4 === 2 ? "player-top" : ""} ${actingSeat === i ? "active" : ""} ${review && dealHintSeat === i ? "hint-seat" : ""} ${!review && !p.bot && !status.connected[i] ? "connection-lost" : ""}"><div class="player-info"><div class="speech">${esc(role(v, i))}</div>${!review && !p.bot && !status.connected[i] ? `<small class="reconnecting-label">${t("web.main.text164")}<span class="connection-detail">${esc(connectionDetail(i))}</span></small>` : ""}${actingSeat === i ? `<span class="turn-badge">${t("web.main.text165")}</span>` : ""}${p.bot ? "" : `<div class="avatar">${esc(p.name.slice(0, 1))}</div>`}<div><strong>${p.bot ? (review ? "" : botModelIcon(v,i)) : ""}${esc(p.name)}</strong>${p.bot || review ? "" : tableVoiceIcon(i, false)}<div class="seat-marks">${v.stage !== "lobby" && v.round > 0 ? `<span data-taken title="${t("web.main.text166")}">${v.taken?.[i] || 0}</span>${i === (v.dealer + 1) % v.players.length ? `<span class="first-hand">${t("web.main.text162")}</span>` : ""}` : ""}</div></div></div><div class="player-cards"${review ? ` data-deal-seat="${i}"` : ""}>${(v.players.length === 4 && i === v.dealer ? dealerHand : "") + (p.cards?.length
+       `<article data-seat="${i}" class="player ${(i-v.seat+v.players.length)%v.players.length === 1 ? 'player-left' : 'player-right'} ${v.players.length === 4 && (i - v.seat + 4) % 4 === 2 ? "player-top" : ""} ${actingSeat === i ? "active" : ""} ${review && dealHintSeat === i ? "hint-seat" : ""} ${!review && !p.bot && !status.connected[i] ? "connection-lost" : ""}"><div class="player-info"><div class="speech">${esc(role(v, i))}</div>${!review && !p.bot && !status.connected[i] ? `<small class="reconnecting-label">${t("web.main.text164")}<span class="connection-detail">${esc(connectionDetail(i))}</span></small>` : ""}${actingSeat === i ? `<span class="turn-badge">${t("web.main.text165")}</span>` : ""}${p.bot ? "" : `<div class="avatar">${esc(p.name.slice(0, 1))}</div>`}<div><strong>${p.bot ? (review ? "" : botModelIcon(v,i)) : ""}${esc(p.name)}</strong>${review ? "" : p.bot ? (v.aiVoiceBots ? botVoiceIcons(i) : "") : tableVoiceIcon(i, false)}<div class="seat-marks">${v.stage !== "lobby" && v.round > 0 ? `<span data-taken title="${t("web.main.text166")}">${v.taken?.[i] || 0}</span>${i === (v.dealer + 1) % v.players.length ? `<span class="first-hand">${t("web.main.text162")}</span>` : ""}` : ""}</div></div></div><div class="player-cards"${review ? ` data-deal-seat="${i}"` : ""}>${(v.players.length === 4 && i === v.dealer ? dealerHand : "") + (p.cards?.length
            ? `<div class="exposed">${groupedCards(p.cards, c => card(c, mine && v.claim == null && !status.paused && v.stage === "play" && v.turn === i, mine && v.stage === "play" && v.turn === i && !(v.legal || []).includes(c), review ? i : undefined))}</div>`
            : p.count
              ? v.players.length === 4 && (i - v.seat + 4) % 4 === 2
@@ -1033,7 +1046,7 @@ function paintTable(v: View, reviewStep: DealReviewStep | null) {
       const pos = rel === 0 ? "self" : rel === 1 ? "left" : v.players.length === 4 && rel === 2 ? "top" : "right";
       return `<div class="trick-seat-${pos}" style="--trick-order:${n}">${card(p.card)}<small>${p.seat < 0 ? t("web.main.text171") : esc(v.players[p.seat].name)}</small></div>`;
     }).join("") || ""}</div>${!review && (v.stage === "round" || v.stage === "finished") ? roundSummary(v) : ""}</section>`}
- </div>${!review && v.stage === "discard" && mine && talonThrown(v) ? `<section class="discard-tray-spacer" aria-hidden="true"></section>` : ""}${!review && v.stage === "discard" && mine && !talonThrown(v) ? `<section class="discard-tray" aria-label="${t("web.main.text175")}"><span>${t("web.main.text176", {p0: selected.length})}</span>${selected.map(c => card(c, true)).join("")}</section>` : ""}<section data-seat="${v.seat}" class="hand-area ${actingSeat === v.seat ? "active-hand" : ""} ${review && dealHintSeat === v.seat ? "hint-seat" : ""}"><div class="hand-label"><strong>${esc(v.players[v.seat].name)} ${v.players[v.seat].bot || review ? "" : tableVoiceIcon(v.seat, true)} <span class="own-taken" data-taken title="${t("web.main.text166")}">${v.taken?.[v.seat] || 0}</span> <small>${t("web.main.text185", {p10: esc(role(v, v.seat)), p11: v.dealer === v.seat ? t("web.main.text177") : ""})}</small></strong><span>${review ? "" : v.stage === "finished" ? t("web.main.text184") : v.stage === "round" ? t("web.main.text183") : mine && v.claim == null && v.stage === "play" && v.turn !== v.seat ? `${t("web.main.text182", {p0: esc(v.players[v.turn].name)})}` : mine ? t("web.main.text181") : v.stage === "lobby" ? t("web.main.text180") : `${t("web.main.text179", {p0: esc(v.players[v.actor]?.name || t("web.main.text178"))})}`}</span></div>${v.players.length === 4 && v.seat === v.dealer ? dealerHand : ""}<div class="hand"${review ? ` data-deal-seat="${v.seat}"` : ""} style="--count:${Math.max(hand.length, 1)}">${groupedCards(hand.filter(c => v.stage !== "discard" || talonThrown(v) || !selected.includes(c)), c => card(c, canSelect , canSelect && v.stage === "play" && !(v.legal || []).includes(c), review ? v.seat : undefined))}</div><div class="action-area ${review ? "review-area" : ""}">${review ? dealReviewControls(reviewStep!) : actionControls(v)}</div></section>`;
+ </div>${!review && v.stage === "discard" && mine && talonThrown(v) ? `<section class="discard-tray-spacer" aria-hidden="true"></section>` : ""}${!review && v.stage === "discard" && mine && !talonThrown(v) ? `<section class="discard-tray" aria-label="${t("web.main.text175")}"><span>${t("web.main.text176", {p0: selected.length})}</span>${selected.map(c => card(c, true)).join("")}</section>` : ""}<section data-seat="${v.seat}" class="hand-area ${actingSeat === v.seat ? "active-hand" : ""} ${review && dealHintSeat === v.seat ? "hint-seat" : ""}"><div class="hand-label"><strong>${esc(v.players[v.seat].name)} ${v.players[v.seat].bot || review ? "" : tableVoiceIcon(v.seat, true) + ownBotIcons(v)} <span class="own-taken" data-taken title="${t("web.main.text166")}">${v.taken?.[v.seat] || 0}</span> <small>${t("web.main.text185", {p10: esc(role(v, v.seat)), p11: v.dealer === v.seat ? t("web.main.text177") : ""})}</small></strong><span>${review ? "" : v.stage === "finished" ? t("web.main.text184") : v.stage === "round" ? t("web.main.text183") : mine && v.claim == null && v.stage === "play" && v.turn !== v.seat ? `${t("web.main.text182", {p0: esc(v.players[v.turn].name)})}` : mine ? t("web.main.text181") : v.stage === "lobby" ? t("web.main.text180") : `${t("web.main.text179", {p0: esc(v.players[v.actor]?.name || t("web.main.text178"))})}`}</span></div>${v.players.length === 4 && v.seat === v.dealer ? dealerHand : ""}<div class="hand"${review ? ` data-deal-seat="${v.seat}"` : ""} style="--count:${Math.max(hand.length, 1)}">${groupedCards(hand.filter(c => v.stage !== "discard" || talonThrown(v) || !selected.includes(c)), c => card(c, canSelect , canSelect && v.stage === "play" && !(v.legal || []).includes(c), review ? v.seat : undefined))}</div><div class="action-area ${review ? "review-area" : ""}">${review ? dealReviewControls(reviewStep!) : actionControls(v)}</div></section>`;
   document.querySelector('.playing-field')?.insertAdjacentHTML('beforeend', lastTrick(v) + (review ? "" : shortPauseButton(v)));
   if (review) {
     reviewLastPaint = {dealKey: reviewDealKey, stepKey: reviewStepKey, taken: [...(v.taken || [])]};
@@ -2343,7 +2356,7 @@ async function refreshState() {
     s.view?.debugBotSeat,
     s.view?.debugWaitingSeat,
     s.aiReview?.id,
-    s.view?.aiReviewSeat,
+    s.view?.aiReviewSeat,    s.view?.aiVoiceBots, s.view?.aiDeafBots, s.aiControl,
     s.current,
     s.paused,
     s.connected,
@@ -2390,7 +2403,7 @@ async function refreshState() {
     if (!voiceLostAt) voiceLostAt = Date.now();
     if (Date.now() - voiceLostAt < 10000) roomVoiceNow = voiceRoomKeep; else voiceRoomKeep = null;
   } else voiceRoomKeep = null;
-  voice.sync(solo ? {...s, view:null} : {...s, ...(roomVoiceNow || {})});
+  voice.sync(solo ? {...s, view:null, tableId:s.view?.id, botTalk:botTalk(s)} : {...s, tableId:s.view?.id, ...(roomVoiceNow || {}), botTalk:botTalk(s)});
   renderConnectionLog();
   updateExitButtons();
   if (document.querySelector('#create-form')) {

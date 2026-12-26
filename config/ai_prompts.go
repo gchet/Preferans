@@ -31,7 +31,7 @@ func init() {
 	if err := json.Unmarshal(aiPromptsJSON, &aiPrompts); err != nil {
 		panic(err)
 	}
-	for _, key := range []string{"common", "auction", "discard", "contract", "defence", "play", "repair", "discussion"} {
+	for _, key := range []string{"common", "auction", "discard", "contract", "defence", "play", "repair", "discussion", "conversation", "remark"} {
 		for _, language := range []string{"ru", "en"} {
 			if strings.TrimSpace(aiPrompts.Prompts[key][language]) == "" {
 				panic("missing AI prompt: " + key + "/" + language)
@@ -45,6 +45,20 @@ func AIDiscussionPrompt(language string) string {
 		language = "ru"
 	}
 	return aiPrompts.Prompts["discussion"][language]
+}
+
+func AIConversationPrompt(language string) string {
+	if language != "en" && language != "uk" {
+		language = "ru"
+	}
+	return aiPrompts.Prompts["conversation"][language]
+}
+
+func AIRemarkPrompt(language string) string {
+	if language != "en" && language != "uk" {
+		language = "ru"
+	}
+	return aiPrompts.Prompts["remark"][language]
 }
 
 func AIPrompt(stage, language string) string {

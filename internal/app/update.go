@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"time"
 
-	"preferans/config"
 	"preferans/internal/selfupdate"
 	"preferans/locales"
 )
@@ -43,19 +42,17 @@ var (
 	selfInstallable   = func() bool { return runtime.GOOS == "windows" }
 	restartExecutable = selfupdate.Restart
 	executablePath    = os.Executable
-	aiBuild           = func() bool { return config.AIEnabled }
 )
 
 func (a *App) autoUpdateOn() bool { return a.appearance.autoUpdateOn() }
 
 // CheckUpdate проверяет на GitHub, есть ли версия новее current. Ошибки сети только пишутся в журнал.
-// Ничего не делает, если автоматическое обновление выключено, платформа не поддерживается
-// или это сборка с ИИ (её обновлять нельзя: выпуск на GitHub собран без ИИ).
+// Ничего не делает, если автоматическое обновление выключено или платформа не поддерживается.
 func (a *App) CheckUpdate(current string) (*UpdateInfo, error) {
 	a.mu.Lock()
 	enabled := a.autoUpdateOn()
 	a.mu.Unlock()
-	if !enabled || aiBuild() || !updateSupported() {
+	if !enabled || !updateSupported() {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

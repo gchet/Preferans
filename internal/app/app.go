@@ -41,6 +41,8 @@ type Packet struct {
 	Name              string         `json:"name,omitempty"`
 	Voice             *VoiceMessage  `json:"voice,omitempty"`
 	Audio             *AudioBatch    `json:"audio,omitempty"`
+	AIVoice           *AIVoice       `json:"aiVoice,omitempty"`
+	AIRemark          *AIRemark      `json:"aiRemark,omitempty"`
 	Payload           string         `json:"payload,omitempty"`
 	Type              string         `json:"type"`
 	Key               string         `json:"key,omitempty"`
@@ -75,6 +77,8 @@ type App struct {
 	voiceSeq            uint64
 	audioQueue          []AudioEvent
 	audioSeq            uint64
+	aiVoiceQueue        []AIVoiceEvent
+	aiVoiceSeq          uint64
 	diagnostic          bool
 	mu                  sync.Mutex
 	store               storage.Store
@@ -144,6 +148,8 @@ type App struct {
 type Status struct {
 	ConnectionReasons map[int]string `json:"connectionReasons"`
 	AIEnabled         bool           `json:"aiEnabled"`
+	AIVoice           bool           `json:"aiVoice,omitempty"`
+	AIControl         bool           `json:"aiControl,omitempty"`
 	AIReview          *AIReview      `json:"aiReview,omitempty"`
 	Update            *UpdateInfo    `json:"update,omitempty"`
 	LogPath           string         `json:"logPath"`
@@ -314,6 +320,8 @@ func (a *App) disconnectLocked() {
 	a.cancelAILocked()
 	a.voiceQueue = nil
 	a.audioQueue = nil
+	a.aiVoiceQueue = nil
+	a.aiVoiceSeq = 0
 	for _, l := range a.peers {
 		go l.close()
 	}
@@ -350,6 +358,8 @@ func (a *App) statusLocked() Status {
 	}
 	s := Status{Current: a.saved.Table != "", Connected: append([]bool{}, a.connected...), Paused: a.pausedLocked(), Error: a.lastError, Host: a.saved.State != nil, Links: map[int]string{}}
 	s.AIEnabled = a.aiEnabledLocked()
+	s.AIVoice = a.aiVoiceAvailableLocked()
+	s.AIControl = a.aiControlLocked()
 	s.Update = a.updateStatusLocked()
 	s.LogPath, s.LogPathOverride = a.logPath, a.logOverride
 	s.LogSize = a.logSizeLocked()
@@ -637,6 +647,7 @@ func (a *App) commandFromLocked(c game.Command, origin commandOrigin) error {
 	}
 	a.syncPauseLocked()
 	a.lastError = ""
+	a.observeConversationLocked(s, next, c.Action)
 	if finalized != nil && mode == "all" {
 		if err := a.saveDealLocked(finalized); err != nil {
 			a.lastError = locales.Text("go.internal.app.deals.text003") + err.Error()
@@ -815,6 +826,12 @@ func (a *App) receiveHost(seat int, l *Link, b []byte) {
 			a.routeAudioLocked(*p.Audio)
 		}
 	}
+	if p.Type == "ai-remark" && p.AIRemark != nil && l.Auth && seat < len(a.connected) && a.connected[seat] {
+		table := a.saved.State.ID
+		if p.AIRemark.Table == "" || p.AIRemark.Table == table {
+			a.observeRemarkAudioLocked(table, seat, p.AIRemark.WAV)
+		}
+	}
 	if l.Auth {
 		a.receiveHeartbeatLocked(l, p)
 	}
@@ -845,6 +862,9 @@ func (a *App) receiveClient(l *Link, b []byte) {
 	}
 	if p.Type == "audio" && p.Audio != nil && p.Audio.From != a.saved.Seat && a.validAudioLocked(*p.Audio) {
 		a.queueAudioLocked(*p.Audio)
+	}
+	if p.Type == "ai-voice" && p.AIVoice != nil && a.validAIVoiceLocked(*p.AIVoice) {
+		a.queueAIVoiceLocalLocked(*p.AIVoice)
 	}
 	if p.Error != "" {
 		a.lastError = p.Error

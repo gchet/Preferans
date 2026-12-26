@@ -51,9 +51,9 @@ func githubStub(t *testing.T, version string, exe, apk []byte, badSum bool, hits
 
 func supportUpdates(t *testing.T, install bool) {
 	t.Helper()
-	oldSupported, oldInstall, oldAI := updateSupported, selfInstallable, aiBuild
-	updateSupported, selfInstallable, aiBuild = func() bool { return true }, func() bool { return install }, func() bool { return false }
-	t.Cleanup(func() { updateSupported, selfInstallable, aiBuild = oldSupported, oldInstall, oldAI })
+	oldSupported, oldInstall := updateSupported, selfInstallable
+	updateSupported, selfInstallable = func() bool { return true }, func() bool { return install }
+	t.Cleanup(func() { updateSupported, selfInstallable = oldSupported, oldInstall })
 }
 
 func TestCheckUpdateOffersOnlyNewerVersionAndRespectsSetting(t *testing.T) {
@@ -89,17 +89,12 @@ func TestCheckUpdateOffersOnlyNewerVersionAndRespectsSetting(t *testing.T) {
 	}
 }
 
-func TestCheckUpdateSkipsAIBuildsAndUnsupportedPlatforms(t *testing.T) {
+func TestCheckUpdateSkipsUnsupportedPlatforms(t *testing.T) {
 	supportUpdates(t, true)
 	var hits int32
 	a := New(t.TempDir())
 	defer a.Close()
 	a.updater = githubStub(t, "2.0.9", []byte("exe"), []byte("apk"), false, &hits)
-	aiBuild = func() bool { return true } // сборка с ИИ: выпуск на GitHub собран без ИИ, обновлять её нельзя
-	if info, _ := a.CheckUpdate("2.0.3"); info != nil {
-		t.Fatal("сборку с ИИ нельзя обновлять выпуском без ИИ")
-	}
-	aiBuild = func() bool { return false }
 	updateSupported = func() bool { return false }
 	if info, _ := a.CheckUpdate("2.0.3"); info != nil || atomic.LoadInt32(&hits) != 0 {
 		t.Fatal("на неподдерживаемой платформе GitHub не опрашивается")

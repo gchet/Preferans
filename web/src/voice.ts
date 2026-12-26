@@ -1,5 +1,6 @@
 import {t} from './i18n';
 import {RelayAudio, relaySupported, makeLimiter} from './voice-relay';
+import {RemarkCapture, bytesToBase64} from './voice-remark';
 type RPC = <T = unknown>(action: string, params?: Record<string, unknown>) => Promise<T>;
 interface Room { id: string; seat: number; players: {bot: boolean; id?:string}[] }
 interface Signal {
@@ -26,6 +27,25 @@ export type VoicePath = 'auto' | 'webrtc' | 'table';
 const candType = (c?: string) => / typ (\w+)/.exec(c || '')?.[1] || '?';
 const fmtCount = (c: Record<string, number>) => Object.entries(c).map(([k, v]) => `${k}:${v}`).join(',') || '-';
 const micSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/><path class="mic-slash" d="M3 3l18 18"/></svg>';
+const speakerSVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="speaker-waves" d="M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/><path class="speaker-slash" d="m16 9 6 6m0-6-6 6"/></svg>`;
+
+export interface BotTalk {control: boolean; seat: number; deaf: number[]; bots: number[]}
+
+// The microphone and speaker of one bot, as the players have them.
+export function botVoiceIcons(seat: number): string {
+  return `<button type="button" class="voice-mic bot-mic" data-bot-mic="${seat}">${micSVG}</button><button type="button" class="voice-speaker" data-bot-speaker="${seat}">${speakerSVG}</button>`;
+}
+
+// Both switches for all the bots at once.
+export function allBotsVoiceIcons(): string {
+  return `<span class="all-bots-voice"><span aria-hidden="true">🤖</span><button type="button" class="voice-mic bot-mic" data-bot-mic="all">${micSVG}</button><button type="button" class="voice-speaker" data-bot-speaker="all">${speakerSVG}</button></span>`;
+}
+
+// The player's own microphone at a table without a voice room (alone with bots).
+export function soloMicIcon(seat: number): string {
+  return `<button type="button" class="voice-mic muted" data-microphone="${seat}" data-solo-mic aria-label="${t("web.voice.text005")}" aria-pressed="false">${micSVG}</button>`;
+}
+
 export function voiceIcon(seat: number, own: boolean): string {
   const mic = own ? `<button type="button" class="voice-mic muted" data-microphone="${seat}" aria-label="${t("web.voice.text005")}" aria-pressed="false">${micSVG}</button>`
     : `<span class="voice-mic muted offline" data-voice-seat="${seat}" role="img" aria-label="${t("web.voice.text016")}">${micSVG}</span>`;
@@ -61,6 +81,24 @@ export class VoiceChat {
   private outbound: Promise<unknown> = Promise.resolve();
   private timer: ReturnType<typeof setInterval>;
   private relayTimer: ReturnType<typeof setInterval>;
+  // Голосовые реплики ИИ-ботов: ведущий присылает готовый текст и (если есть) WAV.
+  private aiEnabled = false;
+  private aiTable = '';
+  private aiAfter = 0;
+  private aiBusy = false;
+  private aiPlay: Promise<void> = Promise.resolve();
+  private aiTimer: ReturnType<typeof setInterval>;
+  private botTalk: BotTalk = {control: false, seat: 0, deaf: [], bots: []};
+  private mutedBots = new Set<number>();
+  private aiLogAt = 0;
+  private aiSpeaking = false;
+  private aiSpokeAt = 0;
+  private aiSource?: AudioBufferSourceNode;
+  // Реакции ботов на голосовые реплики людей: короткий WAV уходит только ведущему.
+  private remark?: RemarkCapture;
+  private remarkStream?: MediaStream;
+  private remarkBusy = false;
+  private remarkLogAt = 0;
   private relay: RelayAudio;
   private pathMode: VoicePath = 'auto';
   private relayAfter = 0;
@@ -196,6 +234,7 @@ export class VoiceChat {
     } catch { /* Хранилище может быть недоступно: усиление выключено. */ }
     this.timer = setInterval(() => { this.sampleBoost(); void this.tick(); }, 100);
     this.relayTimer = setInterval(() => this.relayTick(), 250);
+    this.aiTimer = setInterval(() => void this.aiTick(), 300);
     window.addEventListener('pagehide', () => this.flushLog());
     document.addEventListener('click', e => {
       const speaker=(e.target as Element).closest<HTMLButtonElement>('[data-speaker]');
@@ -206,6 +245,22 @@ export class VoiceChat {
           if(this.mutedPlayers.has(key))this.mutedPlayers.delete(key);else this.mutedPlayers.add(key);
         }
         this.paint();this.playAudio();return;
+      }
+      const botMic=(e.target as Element).closest<HTMLButtonElement>('[data-bot-mic]');
+      if(botMic){
+        const which=botMic.dataset.botMic!;
+        const seat=which==='all'?-1:Number(which);
+        const on=seat<0?this.botTalk.deaf.length>0:this.botTalk.deaf.includes(seat);
+        void this.rpc('ai-bot-mic',{seat,on}).catch(()=>{});
+        return;
+      }
+      const botSpeaker=(e.target as Element).closest<HTMLButtonElement>('[data-bot-speaker]');
+      if(botSpeaker){
+        const which=botSpeaker.dataset.botSpeaker!;
+        const seats=which==='all'?this.botTalk.bots:[Number(which)];
+        const mute=seats.some(s=>!this.mutedBots.has(s));
+        for(const s of seats){if(mute)this.mutedBots.add(s);else this.mutedBots.delete(s);}
+        this.paint();return;
       }
       if ((e.target as Element).closest('[data-microphone]')) void this.toggle();
     });
@@ -229,7 +284,7 @@ export class VoiceChat {
       this.log(`устройство заблокировано: микрофон выключен${this.lockRestore ? ', после разблокировки включится' : ''}`);
       void this.mute();
     });
-    window.addEventListener('pagehide', () => { this.stop(); clearInterval(this.timer); clearInterval(this.relayTimer); });
+    window.addEventListener('pagehide', () => { this.stop(); clearInterval(this.timer); clearInterval(this.relayTimer); clearInterval(this.aiTimer); });
   }
   get path(): VoicePath { return this.pathMode; }
   get restoreAfterUnlock(): boolean { return this.restoreAfterUnlockOn; }
@@ -362,8 +417,13 @@ export class VoiceChat {
       }
     } finally { this.relayRunning = false; }
   }
-  sync(status: {view: Room | null; connected: boolean[]}) {
+  sync(status: {view: Room | null; connected: boolean[]; aiVoice?: boolean; tableId?: string; botTalk?: BotTalk}) {
+    this.botTalk = status.botTalk || {control: false, seat: 0, deaf: [], bots: []};
     const room = status.view;
+    const table = status.tableId || room?.id || '';
+    const aiEnabled = !!status.aiVoice && !!table;
+    if (table !== this.aiTable) { this.aiTable = table; this.aiAfter = 0; }
+    this.aiEnabled = aiEnabled;
     if (room?.id !== this.room?.id || room?.seat !== this.room?.seat) {
       this.stop();
       if (room) this.log(`голос: стол ${room.id.slice(0, 6)}, место ${room.seat + 1}`);
@@ -387,7 +447,48 @@ export class VoiceChat {
         this.close(peer); this.peers.delete(seat);
       }
     }
+    if (!room && !aiEnabled && this.stream) void this.mute();
+    this.syncRemarkCapture();
     this.paint();
+  }
+  private syncRemarkCapture() {
+    const want = !!(this.stream && this.aiEnabled && this.aiTable && this.botTalk.bots.some(s => !this.botTalk.deaf.includes(s)));
+    if (!want) { this.stopRemarkCapture(); return; }
+    if (this.remark && this.remarkStream === this.stream) return;
+    this.stopRemarkCapture();
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    try {
+      this.remarkStream = this.stream;
+      this.remark = new RemarkCapture(ctx, wav => this.sendRemark(wav), () => this.aiSpeaking || Date.now() - this.aiSpokeAt < 800, m => this.log(m));
+      this.remark.start(this.stream!);
+      this.log('реплики ИИ: слушаю голос игрока');
+    } catch (e) {
+      this.stopRemarkCapture();
+      if (Date.now() - this.remarkLogAt > 30000) {
+        this.remarkLogAt = Date.now();
+        this.log(`реплики ИИ: захват голоса не запущен: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+  private stopRemarkCapture() {
+    this.remark?.stop();
+    this.remark = undefined;
+    this.remarkStream = undefined;
+  }
+  private async sendRemark(wav: Uint8Array) {
+    if (!this.aiEnabled || !this.aiTable || this.remarkBusy) return;
+    this.remarkBusy = true;
+    try {
+      await this.rpc('ai-remark', {wav: bytesToBase64(wav)});
+    } catch (e) {
+      if (Date.now() - this.remarkLogAt > 30000) {
+        this.remarkLogAt = Date.now();
+        this.log(`реплики ИИ: не удалось передать голос: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    } finally {
+      this.remarkBusy = false;
+    }
   }
   preserveMicrophoneOnReload() {
     if (!this.stream || !this.room) return;
@@ -572,16 +673,18 @@ export class VoiceChat {
     for (const peer of this.peers.values()) if (peer.audio) void peer.audio.play().then(() => { delete peer.audio!.dataset.blocked; }).catch(() => {});
   }
   private async toggle() {
-    if (!this.room || this.micBusy) return;
+    if (this.micBusy) return;
+    if (!this.room && !this.aiEnabled && !this.stream) return;
     this.lockRestore = false;
     this.playAudio();
     if (this.stream) { await this.mute(); return; }
+    if (this.aiEnabled) this.ensureCtx();
     const session = this.session;
     this.micBusy = true; this.paint();
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw Error(t("web.voice.text015"));
       const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}, video:false});
-      if (session !== this.session || !this.room || document.hidden) { stream.getTracks().forEach(t => t.stop()); return; }
+      if (session !== this.session || (!this.room && !this.aiEnabled) || document.hidden) { stream.getTracks().forEach(t => t.stop()); return; }
       this.stream = stream;
       this.log('микрофон включён');
       this.audioLog('микрофон включён');
@@ -595,10 +698,13 @@ export class VoiceChat {
           void this.mute();
         }
       };
-      await Promise.all([...this.peers.values()].map(p => p.sender?.replaceTrack(track).catch(() => {})));
-      await this.send('hello');
-      this.heartbeat = Date.now();
-      void this.tick();
+      if (this.room) {
+        await Promise.all([...this.peers.values()].map(p => p.sender?.replaceTrack(track).catch(() => {})));
+        await this.send('hello');
+        this.heartbeat = Date.now();
+        void this.tick();
+      }
+      this.syncRemarkCapture();
     } catch (e) {
       this.log(`микрофон: ошибка ${e instanceof Error ? e.name + ' ' + e.message : String(e)}`);
       await this.mute();
@@ -607,6 +713,7 @@ export class VoiceChat {
   }
   private async mute() {
     const stream = this.stream; this.stream = undefined;
+    this.stopRemarkCapture();
     if (stream) {
       this.log('микрофон выключен');
       window.setTimeout(() => this.audioLog('микрофон выключен, через 3 с'), 3000);
@@ -614,6 +721,7 @@ export class VoiceChat {
     stream?.getTracks().forEach(t => t.stop());
     this.relay.stopCapture();
     await Promise.all([...this.peers.values()].map(p => p.sender?.replaceTrack(null).catch(() => {})));
+    this.syncAudioMode(this.room);
     this.paint();
     if (stream && this.room) await this.send('hello').catch(() => {});
   }
@@ -623,13 +731,38 @@ export class VoiceChat {
     if (peer.audio) { peer.audio.pause(); peer.audio.srcObject = null; peer.audio.remove(); peer.audio = undefined; }
   }
   private stop() {
+    this.stopRemarkCapture();
+    if (this.aiSource) { try { this.aiSource.onended = null; this.aiSource.stop(); } catch { /* уже остановлен */ } this.aiSource = undefined; }
+    this.aiSpeaking = false; this.aiSpokeAt = Date.now();
     this.stream?.getTracks().forEach(t => t.stop()); this.stream = undefined;
     this.restoreMicrophone = false; this.lockRestore = false; this.backgrounded = false;
     for (const peer of this.peers.values()) this.close(peer);
     this.relay.stopAll();
     this.peers.clear(); this.room = null;
   }
+  private paintBots() {
+    if (typeof document === 'undefined') return;
+    const show = (el: HTMLButtonElement, on: boolean, label: string) => {
+      el.classList.toggle('muted', !on); el.setAttribute('aria-pressed', String(on));
+      el.title = label; el.setAttribute('aria-label', label);
+    };
+    for (const el of document.querySelectorAll<HTMLButtonElement>('[data-bot-mic]')) {
+      const all = el.dataset.botMic === 'all';
+      const on = all ? this.botTalk.deaf.length === 0 : !this.botTalk.deaf.includes(Number(el.dataset.botMic));
+      show(el, on, all ? t("web.voice.bots-mic") : on ? t("web.voice.bot-mic-on") : t("web.voice.bot-mic-off"));
+      el.disabled = !this.botTalk.control; // only the host, whose key pays for the hearing
+    }
+    for (const el of document.querySelectorAll<HTMLButtonElement>('[data-bot-speaker]')) {
+      const all = el.dataset.botSpeaker === 'all';
+      const on = all ? this.botTalk.bots.some(s => !this.mutedBots.has(s)) : !this.mutedBots.has(Number(el.dataset.botSpeaker));
+      show(el, on, all ? t("web.voice.bots-speaker") : on ? t("web.voice.bot-speaker-on") : t("web.voice.bot-speaker-off"));
+    }
+    for (const el of document.querySelectorAll<HTMLButtonElement>('[data-solo-mic]')) {
+      show(el, !!this.stream, this.stream ? t("web.voice.text006") : t("web.voice.text005"));
+    }
+  }
   private paint() {
+    this.paintBots();
     for(const [seat,peer] of this.peers){
       const audible=this.soundEnabled && !this.mutedPlayers.has(this.speakerKey(seat));
       if(peer.audio)peer.audio.muted=peer.boost?true:!audible;
@@ -658,5 +791,65 @@ export class VoiceChat {
       if (own) { el.setAttribute('aria-pressed', String(on)); (el as HTMLButtonElement).disabled = this.micBusy; }
     }
   }
-  private speakerKey(seat:number){return `${this.room?.id}/${this.room?.players[seat]?.id || seat}`;}
+  // Голосовые реплики ИИ: длинный опрос очереди ведущего. Работает и без голосовой комнаты (соло с ботами).
+  private async aiTick() {
+    if (!this.aiEnabled || !this.aiTable || this.aiBusy) return;
+    this.aiBusy = true;
+    const table = this.aiTable;
+    try {
+      const res = await this.rpc<{events: {seq: number; voice: {seat: number; name?: string; text: string; wav?: string}}[]; last: number}>('ai-voice-poll', {id: table, after: this.aiAfter});
+      if (table !== this.aiTable) return;
+      for (const ev of res?.events || []) {
+        if (ev.seq > this.aiAfter) this.aiAfter = ev.seq;
+        const v = ev.voice;
+        if (!v?.text) continue;
+        this.aiPlay = this.aiPlay.then(() => this.playAIVoice(v)).catch(() => {});
+      }
+      if (typeof res?.last === 'number' && res.last > this.aiAfter) this.aiAfter = res.last;
+    } catch (e) {
+      if (table === this.aiTable && Date.now() - this.aiLogAt > 30000) {
+        this.aiLogAt = Date.now();
+        this.log(`реплики ИИ: ошибка ${e instanceof Error ? e.message : String(e)}`);
+      }
+    } finally { this.aiBusy = false; }
+  }
+  private async playAIVoice(v: {seat: number; name?: string; text: string; wav?: string}) {
+    if (this.mutedBots.has(v.seat)) return;
+    const audible = () => this.soundEnabled && !this.mutedBots.has(v.seat);
+    if (!v.wav || !audible()) return; // remarks are heard, never shown as text
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    try {
+      const raw = atob(v.wav);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const audio = await ctx.decodeAudioData(buf);
+      if (!audible()) return;
+      const src = ctx.createBufferSource();
+      src.buffer = audio;
+      const gain = ctx.createGain();
+      gain.gain.value = this.gainValue;
+      src.connect(gain);
+      if (this.boostOn) gain.connect(makeLimiter(ctx)).connect(ctx.destination);
+      else gain.connect(ctx.destination);
+      this.aiSource = src;
+      this.aiSpeaking = true;
+      src.onended = () => {
+        if (this.aiSource !== src) return;
+        this.aiSource = undefined;
+        this.aiSpeaking = false;
+        this.aiSpokeAt = Date.now();
+      };
+      src.start();
+      if (ctx.state !== 'running') {
+        void ctx.resume().catch(() => {});
+        this.log('реплики ИИ: звук ждёт нажатия на экран');
+      }
+    } catch (e) {
+      this.aiSpeaking = false; this.aiSpokeAt = Date.now();
+      this.log(`реплики ИИ: озвучка не воспроизведена: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  private speakerKey(seat:number){return `${this.room?.id || this.aiTable}/${this.room?.players[seat]?.id || seat}`;}
 }

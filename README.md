@@ -13,11 +13,11 @@ A Windows and Android preference card game for three or four players, using the 
 Only the Leningrad ruleset is implemented. Sochi, Classic and Rostov are reserved for future development.
 
 ## Build
-Install PowerShell 7, Go (version in go.mod), Node.js, and Zig for Windows. Android builds also require JDK 17, Android SDK and NDK. Gradle is supplied through the pinned Wrapper.
+Install PowerShell 7, Go (version in go.mod), Node.js, and MinGW-w64 (WinLibs or MSYS2) for Windows. Android builds also require JDK 17, Android SDK and NDK. Gradle is supplied through the pinned Wrapper.
 
 Run from the project root:
 ~~~powershell
-pwsh ./build.ps1 -Target All -Public -AI Off
+pwsh ./build.ps1 -Target All -Public
 ~~~
 Outputs: dist/Preferans.exe and dist/Preferans.apk. Windows requires WebView2 Runtime; Android requires Android 8+ and ARM64. APKs currently use the existing debug signing scheme.
 

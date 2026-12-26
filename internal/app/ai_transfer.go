@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
-	"preferans/config"
 	"strings"
 	"time"
 )
@@ -48,9 +47,6 @@ func transferCipher(key []byte) cipher.AEAD {
 // The short code authorizes one delivery. Encryption uses random keys and
 // ephemeral X25519, so captured ciphertext cannot be decrypted by guessing codes.
 func (a *App) StartAITransfer() (string, error) {
-	if !config.AIEnabled {
-		return "", aiError("build-disabled")
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.secretCipher == nil {
@@ -90,9 +86,6 @@ func (a *App) StartAITransfer() (string, error) {
 	return code, nil
 }
 func (a *App) AITransferHandler() http.Handler {
-	if !config.AIEnabled {
-		return http.NotFoundHandler()
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
@@ -156,9 +149,6 @@ func (a *App) AITransferHandler() http.Handler {
 	})
 }
 func (a *App) ImportAITransfer(address, code string) error {
-	if !config.AIEnabled {
-		return aiError("build-disabled")
-	}
 	code = transferCode(code)
 	if len(code) != 6 {
 		return aiError("transfer-code")

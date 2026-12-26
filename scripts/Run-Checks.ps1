@@ -1,4 +1,4 @@
-﻿<#
+<#
 Локальная проверка по изменениям: выполняет только то, что затронуто правками с последнего успешного прогона
 каждой стадии (Go-тесты, сборка интерфейса, аудит npm, EXE для тестов, Android, Playwright). Состояние хранится в
 .build/checks-state.json (в git не попадает). Подробности: docs/TESTING.md, раздел «Проверка по изменениям».
@@ -86,8 +86,7 @@ $goRx = '\.go$|^go\.(mod|sum)$|^(locales|config)/.*\.json$|^native/'
 Stage 'go' $goRx {
   $a = Run 'go test' { go test ./config ./internal/... ./mobile }
   $b = Run 'go vet' { go vet ./config ./internal/... ./cmd/signaling ./mobile }
-  $c = Run 'go test noai' { go test -tags noai ./internal/app -run TestNoAI -count=1 }
-  return ($a -and $b -and $c)
+  return ($a -and $b)
 }
 
 $webRx = '^web/[^/]+$|^web/(src|public)/|^(locales|config)/|^scripts/check-'
@@ -132,7 +131,7 @@ $androidBody = {
   $version = (Get-Content VERSION -Raw).Trim()
   if (-not (Run 'build gobind' { go build -buildvcs=false -o .build/gobind.exe golang.org/x/mobile/cmd/gobind })) { return $false }
   $env:PATH = (Join-Path $PWD.Path '.build') + ';' + $env:PATH
-  if (-not (Run 'gomobile bind' { go tool gomobile bind -tags noai -target android/arm64 -androidapi 26 -ldflags '-checklinkname=0 -s -w' -o android/app/libs/preferans.aar ./mobile })) { return $false }
+  if (-not (Run 'gomobile bind' { go tool gomobile bind -target android/arm64 -androidapi 26 -ldflags '-checklinkname=0 -s -w' -o android/app/libs/preferans.aar ./mobile })) { return $false }
   return (Run 'gradle compileDebugKotlin' { android/gradlew.bat -p android '-PpreferansAbi=arm64-v8a' '-PpreferansVersionCode=1' "-PpreferansVersionName=$version" :app:compileDebugKotlin --console=plain })
 }
 Stage 'android' '^android/|^mobile/|^locales/' $androidBody { [bool]$Android }

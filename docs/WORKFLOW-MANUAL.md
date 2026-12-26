@@ -12,7 +12,7 @@
 
 Откройте PowerShell 7 в корне проекта `<корень-проекта>`. Нужны Git,
 GitHub CLI (`gh`), Go версии из `go.mod` (сейчас 1.27), Node.js/npm, C/C++-компилятор для Windows
-(Zig или MinGW-w64 — WinLibs/MSYS2; -Zig <zig.exe> либо -Mingw <каталог bin>, ключ
+(MinGW-w64 — WinLibs/MSYS2; -Mingw <каталог bin>, ключ
 `tools.mingw` в project.local.json или переменная MINGW), Android
 SDK и NDK. Локальные пути инструментов хранятся в игнорируемом Git файле
 `project.local.json`; личные адреса сетевых служб и другие локальные значения не
@@ -42,7 +42,6 @@ gh repo view <владелец>/<приватный-репозиторий> --js
 pwsh ./build.ps1 -Target Test
 go test ./config ./internal/... ./mobile
 go vet ./config ./internal/... ./cmd/signaling ./mobile
-go test -tags noai ./internal/app -run TestNoAI -count=1
 Push-Location web
 npm.cmd ci
 npm.cmd run build
@@ -192,8 +191,7 @@ git -C .build/public-publish-v1.0.4 push origin main refs/tags/v1.0.4
 pwsh ./build.ps1 -Target All
 ~~~
 
-Она создаёт WebUI, Windows EXE, Android APK и выполняет Go-тесты. По умолчанию
-локальная сборка включает ИИ. Для проверки варианта без ИИ укажите `-AI Off`.
+Она создаёт WebUI, Windows EXE, Android APK и выполняет Go-тесты. Сборка одна, всегда с ИИ.
 
 Для выпуска используйте издательский скрипт: он сам пересоберёт оба приложения,
 выставит Android `versionName` по тегу и автоматически увеличит `versionCode`.
@@ -209,9 +207,9 @@ pwsh ./scripts/Publish-Release.ps1 -Repository <владелец>/<приват�
 pwsh ./scripts/Publish-Release.ps1 -Repository <владелец>/<приватный-репозиторий> -Tag v1.0.4 -Notes "Краткое описание изменений"
 ~~~
 
-По умолчанию издательский скрипт собирает с `-AI Off`. В релиз загружаются
+В релиз загружаются
 `Preferans.exe`, `Preferans.apk`, лицензии и `SHA256SUMS.txt`.
-Скрипт проверяет флаг ИИ, совпадение версии и размеры файлов; существующий Release
+Скрипт проверяет совпадение версии и размеры файлов; существующий Release
 он не перезаписывает. Если загрузка прервётся, проверьте черновик и готовые
 файлы в `.build/releases/v1.0.4` перед повторными действиями.
 

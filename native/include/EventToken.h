@@ -1,4 +1,4 @@
-// Minimal WinRT event token ABI, missing from Zig's MinGW headers.
+// Minimal WinRT event token ABI, for headers that include it under this exact name.
 #ifndef PREFERANS_EVENTTOKEN_H
 #define PREFERANS_EVENTTOKEN_H
 #include <stdint.h>

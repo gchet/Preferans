@@ -1,7 +1,7 @@
 # Сборка и локальная конфигурация
 
 Сборка выполняется в Windows с PowerShell 7. Нужны Go 1.26+, Node.js 22.12+,
-Zig, JDK 17, Android SDK 36 и NDK. Gradle 8.13 закреплён Wrapper в android/.
+MinGW-w64 (WinLibs или MSYS2), JDK 17, Android SDK 36 и NDK. Gradle 8.13 закреплён Wrapper в android/.
 Первый запуск Wrapper может загрузить дистрибутив; контрольная сумма проверяется.
 Код и WebUI проверялись с Go 1.27 и Node.js 24.
 
@@ -12,11 +12,10 @@ Zig, JDK 17, Android SDK 36 и NDK. Gradle 8.13 закреплён Wrapper в an
 ./build.ps1 -Target Windows
 ./build.ps1 -Target Android
 ./build.ps1 -Target Test
-./build.ps1 -Target Windows -AI Off -WindowsOutput dist/Preferans-NoAI.exe
 ~~~
 
 Результаты: dist/Preferans.exe и dist/Preferans.apk.
-Имена и параметры -AI, -SkipWeb и -Emulator сохранены.
+Имена и параметры -SkipWeb и -Emulator сохранены. Сборка одна, всегда с ИИ.
 APK по-прежнему подписывается существующим debug-ключом. Не удаляйте его:
 другой ключ не позволит обновить уже установленное приложение поверх старого.
 
@@ -26,7 +25,7 @@ APK по-прежнему подписывается существующим de
 Не копируйте пример серверов буквально: замените адресами своей инфраструктуры
 или удалите блок network. project.local.json исключён из Git.
 
-- tools.androidSdk, tools.zig, tools.gradle — пути инструментов. Пустой Gradle использует Wrapper.
+- tools.androidSdk, tools.mingw, tools.gradle — пути инструментов. Пустой Gradle использует Wrapper.
 - network.updateAddressHint — подсказка адреса компьютера для переноса настроек ИИ по Wi-Fi. Само приложение обновляется с GitHub (см. docs/RELEASES.md).
 - deployment.server — SSH-адрес для Update-Signaling.ps1 -Deploy.
 
@@ -36,14 +35,14 @@ APK по-прежнему подписывается существующим de
 
 Приоритет инструментов: аргумент командной строки → локальная конфигурация →
 переменная окружения → PATH/стандартный путь SDK. Поддерживаются ANDROID_HOME,
-ANDROID_SDK_ROOT, ZIG и GRADLE. Другой файл выбирается через -LocalConfig.
+ANDROID_SDK_ROOT, MINGW и GRADLE. Другой файл выбирается через -LocalConfig.
 Существующее сохранение сетевого адреса в приложении имеет приоритет над значением
 сборки; PREFERANS_ROOMS_URL служит переопределением при запуске Go-приложения.
 
 ## Публичная сборка
 
 ~~~powershell
-./build.ps1 -Target All -Public -AI Off
+./build.ps1 -Target All -Public
 ~~~
 
 -Public использует локальные пути инструментов, но исключает личные адреса network

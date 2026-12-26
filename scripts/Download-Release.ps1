@@ -6,9 +6,8 @@
 .DESCRIPTION
 Берёт Preferans.exe и Preferans.apk из Release, сверяет их с SHA256SUMS.txt
 и кладёт в dist (по умолчанию — каталог dist проекта). Рядом обновляется
-Preferans.build.json (флаг ИИ и SHA-256 exe), поэтому dist остаётся согласованным
-с тем, что выпущено. Флаг ИИ берётся из заметок Release («ИИ: On»); выпуски GitHub
-Actions собираются без ИИ. Файл version.json в выпуски больше не входит; у старых
+Preferans.build.json (SHA-256 exe), поэтому dist остаётся согласованным
+с тем, что выпущено. Файл version.json в выпуски больше не входит; у старых
 выпусков он игнорируется.
 Нужен для выпусков, которые собирает GitHub Actions (публичный gchet/Preferans):
 локальный dist после них отличается от опубликованных файлов.
@@ -69,7 +68,6 @@ try {
         if ($name -eq 'SHA256SUMS.txt' -or !$expected.ContainsKey($name)) { continue }
         if ((Get-FileHash -LiteralPath (Join-Path $work $name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[$name]) { throw "Контрольная сумма $name не совпадает с SHA256SUMS.txt." }
     }
-    $aiEnabled = [bool]($release.body -match '(?m)ИИ:\s*On\b')
 
     $null = New-Item -ItemType Directory -Force -Path $Destination
     foreach ($name in $binaries + $extras) {
@@ -82,9 +80,9 @@ try {
             throw "Не удалось обновить $target (файл занят запущенной программой?): $($_.Exception.Message)"
         }
     }
-    [ordered]@{ aiEnabled = $aiEnabled; sha256 = $hashes['Preferans.exe'] } | ConvertTo-Json |
+    [ordered]@{ sha256 = $hashes['Preferans.exe'] } | ConvertTo-Json |
         Set-Content -LiteralPath (Join-Path $Destination 'Preferans.build.json') -Encoding utf8NoBOM
-    Write-Host "Скачано: $Repository $Tag -> $Destination (версия $($Tag.Substring(1)), ИИ: $aiEnabled)."
+    Write-Host "Скачано: $Repository $Tag -> $Destination (версия $($Tag.Substring(1)))."
     foreach ($name in $binaries) { Write-Host ("  {0}  {1}" -f $hashes[$name], $name) }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

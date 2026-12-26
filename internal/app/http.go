@@ -23,6 +23,8 @@ type Request struct {
 	Voice      VoiceMessage `json:"voice"`
 	After      uint64       `json:"after"`
 	Audio      AudioBatch   `json:"audio"`
+	WAV        []byte       `json:"wav,omitempty"`
+	On         bool         `json:"on,omitempty"`
 	Action     string       `json:"action"`
 	Players    int          `json:"players"`
 	Target     int          `json:"target"`
@@ -47,7 +49,7 @@ func (a *App) RPC(r Request) (any, error) {
 		enabled := a.aiEnabledLocked()
 		a.mu.Unlock()
 		if !enabled {
-			return nil, aiError("build-disabled")
+			return nil, aiError("unavailable")
 		}
 	}
 	switch r.Action {
@@ -98,6 +100,12 @@ func (a *App) RPC(r Request) (any, error) {
 		return nil, a.SendAudio(r.Audio)
 	case "audio-poll":
 		return a.PollAudio(r.After)
+	case "ai-bot-mic":
+		return nil, a.SetBotMic(r.Seat, r.On)
+	case "ai-voice-poll":
+		return a.PollAIVoice(r.ID, r.After)
+	case "ai-remark":
+		return nil, a.SendAIRemark(r.WAV)
 	case "voice-send":
 		return nil, a.SendVoice(r.Voice)
 	case "voice-poll":

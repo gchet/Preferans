@@ -6,7 +6,6 @@
 ~~~powershell
 ./build.ps1 -Target Test
 go vet ./config ./internal/... ./cmd/signaling ./mobile
-go test -tags noai ./internal/app -run TestNoAI -count=1
 cd web
 npm ci
 npm run build
@@ -34,7 +33,7 @@ pwsh ./scripts/Run-Checks.ps1 -Android   # добавить компиляцию
 
 | Стадия | Запускается при изменении |
 | --- | --- |
-| `go` (тесты, vet, noai) | `*.go`, `go.mod`, `go.sum`, `locales/*.json`, `config/*.json`, `native/` |
+| `go` (тесты, vet) | `*.go`, `go.mod`, `go.sum`, `locales/*.json`, `config/*.json`, `native/` |
 | `web` (проверка локалей и конфига, tsc, vite) | `web/` (кроме тестов), `locales/`, `config/` |
 | `audit` | `web/package*.json` или прошло больше 7 дней |
 | `signaling`, `exe` (EXE для тестов) | Go-код без `_test.go`, `locales/`, `config/`, `web/`, `native/` |
@@ -65,7 +64,6 @@ Playwright использует изолированные каталоги .bui
 go build -o .build/signaling-test.exe ./cmd/signaling
 node scripts/prepare-ui-tests.mjs
 ./build.ps1 -Target Windows -LocalConfig .build/ui-test-config.json -WindowsOutput .build/preferans-test.exe
-./build.ps1 -Target Windows -LocalConfig .build/ui-test-config.json -AI Off -SkipWeb -WindowsOutput dist/Preferans-NoAI.exe
 cd web
 npm test
 ~~~

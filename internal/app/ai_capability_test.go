@@ -3,7 +3,6 @@ package app
 import (
 	"testing"
 
-	"preferans/config"
 	"preferans/internal/game"
 	"preferans/internal/rooms"
 )
@@ -14,13 +13,13 @@ func TestHostAICapabilityOverridesGuestBuild(t *testing.T) {
 	no, yes := false, true
 	for _, flag := range []*bool{nil, &yes, &no} {
 		a.saved = Saved{Table: "table", View: &game.View{ID: "table", Seat: 1, HostAIEnabled: flag}}
-		want := config.AIEnabled && (flag == nil || *flag)
+		want := flag == nil || *flag
 		if got := a.Status().AIEnabled; got != want {
 			t.Fatalf("guest capability: got %v, want %v", got, want)
 		}
 	}
 	if _, err := a.RPC(Request{Action: "ai-settings"}); err == nil {
-		t.Fatal("AI RPC accepted with no-AI host")
+		t.Fatal("AI RPC accepted with a host whose AI is off")
 	}
 	if err := a.store.Save("table", a.saved); err != nil {
 		t.Fatal(err)
@@ -33,15 +32,15 @@ func TestHostAICapabilityOverridesGuestBuild(t *testing.T) {
 		t.Fatal("saved guest forgot host capability")
 	}
 	a.Leave()
-	if a.Status().AIEnabled != config.AIEnabled {
+	if a.Status().AIEnabled != true {
 		t.Fatal("leaving did not restore local capability")
 	}
 	if err := a.Create(3, 30, "Host", true); err != nil {
 		t.Fatal(err)
 	}
 	v := a.Status().View
-	if v.HostAIEnabled == nil || *v.HostAIEnabled != config.AIEnabled {
-		t.Fatal("host view omitted build capability")
+	if v.HostAIEnabled == nil || *v.HostAIEnabled != true {
+		t.Fatal("host view omitted the AI capability")
 	}
 }
 
@@ -58,12 +57,12 @@ func TestWindowsRoomAIPriorityBeforeTable(t *testing.T) {
 		t.Fatal("first Windows build flag ignored")
 	}
 	a.rooms.room.Members[1].Online = false
-	if a.Status().AIEnabled != config.AIEnabled {
+	if a.Status().AIEnabled != true {
 		t.Fatal("offline Windows retains priority")
 	}
 	a.rooms.room.Members[1].Online = true
 	a.rooms.room.Table = &rooms.Table{ID: "table", Host: "tablet"}
-	if a.Status().AIEnabled != config.AIEnabled {
+	if a.Status().AIEnabled != true {
 		t.Fatal("Windows overrides table host")
 	}
 	a.saved = Saved{Table: "table", View: &game.View{ID: "table", HostAIEnabled: &no}}
@@ -81,7 +80,7 @@ func TestHostAICapabilityTravelsWithTableView(t *testing.T) {
 	}
 	connect(t, host, client, 1)
 	v := client.Status().View
-	if v.HostAIEnabled == nil || *v.HostAIEnabled != config.AIEnabled {
+	if v.HostAIEnabled == nil || *v.HostAIEnabled != true {
 		t.Fatal("guest did not receive host capability")
 	}
 }

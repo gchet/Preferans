@@ -10,9 +10,6 @@ import (
 )
 
 func (a *App) AskAIReview(id, question string) (string, error) {
-	if !config.AIEnabled {
-		return "", aiError("build-disabled")
-	}
 	question = strings.TrimSpace(question)
 	if question == "" || len([]rune(question)) > 2000 {
 		return "", aiError("question")

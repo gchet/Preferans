@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"path/filepath"
 
-	"preferans/config"
 	"preferans/internal/app"
 	"preferans/internal/selfupdate"
 	"preferans/internal/update"
@@ -20,7 +19,6 @@ import (
 var appLanguage = "uk"
 
 func main() {
-	buildInfo := flag.Bool("build-info", false, "Print build capabilities and exit")
 	headless := flag.Bool("headless", false, "Run local UI HTTP endpoint for development")
 	dev := flag.Bool("dev", false, "Open local UI in Chrome for development")
 	data := flag.String("data", "", "Data directory")
@@ -29,10 +27,6 @@ func main() {
 	flag.StringVar(&logPath, "config", "", "Path to append-only diagnostic log")
 	updatePort := flag.Int("update-port", 8787, "LAN port for AI model transfer to other devices")
 	flag.Parse()
-	if *buildInfo {
-		fmt.Printf("{\"aiEnabled\":%t}\n", config.AIEnabled)
-		return
-	}
 	if *data == "" {
 		d, e := os.UserConfigDir()
 		if e != nil {

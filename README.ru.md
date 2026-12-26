@@ -13,11 +13,11 @@
 Реализован только Ленинград. Сочи, Классика и Ростов оставлены для будущих версий.
 
 ## Сборка
-Нужны PowerShell 7, Go (версия в go.mod), Node.js и Zig для Windows. Для Android — JDK 17, Android SDK и NDK. Gradle запускается через включённый Wrapper.
+Нужны PowerShell 7, Go (версия в go.mod), Node.js и MinGW-w64 (WinLibs или MSYS2) для Windows. Для Android — JDK 17, Android SDK и NDK. Gradle запускается через включённый Wrapper.
 
 Из корня проекта:
 ~~~powershell
-pwsh ./build.ps1 -Target All -Public -AI Off
+pwsh ./build.ps1 -Target All -Public
 ~~~
 Результат: dist/Preferans.exe и dist/Preferans.apk. Для Windows нужен WebView2 Runtime; для Android — Android 8+ и ARM64. APK пока сохраняет существующую debug-подпись.
 

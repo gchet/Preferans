@@ -576,29 +576,6 @@ for (const seats of [3,4]) {
   });
 }
 
-test("no-AI build hides model settings and blocks AI operations",async({page})=>{
-  const aiRequests:string[]=[];
-  page.on("request",request=>{
-    if(!request.url().endsWith("/api")) return;
-    const action=request.postDataJSON()?.action;
-    if(action?.startsWith("ai-")) aiRequests.push(action);
-  });
-  await page.goto(url);
-  await page.getByRole("button",{name:"Настройки",exact:true}).click();
-  await expect(page.getByRole("tab",{name:"ИИ боты",exact:true})).toHaveCount(0);
-  await saveSettings(page);
-  await expect(page.locator("#panel")).not.toBeVisible();
-  await page.locator("#create-form [name=bots]").check();
-  await clickIdle(page, page.getByRole("button",{name:"Создать стол →"}));
-  await expect(page.locator(".center.lobby")).toBeVisible();
-  await expect(page.locator(".bot-model-icon")).toHaveCount(0);
-  expect(aiRequests).toEqual([]);
-  const status=await page.request.post(new URL("/api",url).href,{headers:{"X-Preferans-Token":new URL(url).hash.slice(1)},data:{action:"status"}});
-  expect((await status.json()).data.aiEnabled).toBe(false);
-  const response=await page.request.post(new URL("/api",url).href,{headers:{"X-Preferans-Token":new URL(url).hash.slice(1)},data:{action:"ai-settings"}});
-  expect((await response.json()).error).toContain("ИИ отключён");
-});
-
 test("no-talon continuation has one generic nine and a separate suit declaration",async({page})=>{
   await page.setViewportSize({width:1024,height:700});
   let sent:any=null,phase=0,observedPhase=0;
@@ -660,20 +637,17 @@ test('AI review settings persist and dialogue holds the decision until Continue'
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
   await expect(page.locator('[data-ai-review]')).toBeDisabled();
-  await expect(page.locator('[data-ai-language]')).toHaveValue('ru');
   await page.locator('[data-settings-tab="play"]').click();
   await page.locator('[name="debug-auction"]').check();
   await page.locator('[name="debug-play"]').check();
   await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
   await page.locator('[data-ai-review]').check();
-  await page.locator('[data-ai-language]').selectOption('en');
   await saveSettings(page);
   await expect(page.locator('#panel')).not.toBeVisible();
   await page.reload();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
   await expect(page.locator('[data-ai-review]')).toBeChecked();
-  await expect(page.locator('[data-ai-language]')).toHaveValue('en');
   await page.keyboard.press('Escape');
   await page.getByLabel('Боты для отладки').check();
   await clickIdle(page, page.getByRole('button',{name:'Создать стол →'}));
@@ -824,6 +798,32 @@ test('AI models and encrypted keys persist and can be assigned to individual bot
   await page.screenshot({path:'../.build/ai-thinking-tablet.png'});
   thinking=false;
   await expect(page.locator('.bot-thinking')).toHaveCount(0);
+});
+test('AI conversation settings and Gemini free preset persist',async({page})=>{
+  await page.setViewportSize({width:1100,height:800});
+  await page.goto(url);
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  await expect(page.locator('[data-ai-conversation]')).not.toBeChecked();
+  await page.locator('[data-ai="gemini"]').click();
+  await expect(page.locator('[data-ai-field="alias"]')).toHaveValue('Gemini');
+  await expect(page.locator('[data-ai-field="url"]')).toHaveValue('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+  await expect(page.locator('[data-ai-field="model"]')).toHaveValue('gemini-3.5-flash-lite');
+  await expect(page.locator('[data-ai-field="ttsModel"]')).toHaveValue('gemini-3.8-flash-lite-tts');
+  await expect(page.locator('[data-ai-field="voiceName"]')).toHaveValue('Kore');
+  await expect(page.locator('[data-ai-field="conversationOnly"]')).toBeChecked();
+  await expect(page.locator('#settings-ai')).toContainText('Google');
+  await page.locator('[data-ai-conversation]').check();
+  await saveSettings(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  await expect(page.locator('[data-ai-conversation]')).toBeChecked();
+  await expect(page.locator('[data-ai-field="conversationOnly"]')).toBeChecked();
+  await expect(page.locator('[data-ai-field="ttsModel"]')).toHaveValue('gemini-3.8-flash-lite-tts');
+  await expect(page.locator('[data-ai-field="voiceName"]')).toHaveValue('Kore');
+  await page.screenshot({path:'../.build/ai-conversation-settings.png'});
 });
 for (const [n,dealer] of [[3,2],[4,2],[4,1],[4,3]]) test(`misere tracker retains twelve cards and marks only played: ${n}/${dealer}`,async({page})=>{
   await page.setViewportSize({width:1100,height:800});
@@ -1344,7 +1344,7 @@ async function dragCard(page: Page, source: Locator, target: Locator) {
 test.beforeEach(async ({page},info) => {
   const root = resolve("..");
   processHandle = spawn(
-    resolve(root, info.title.startsWith("no-AI build") ? "dist/Preferans-NoAI.exe" : ".build/preferans-test.exe"),
+    resolve(root, ".build/preferans-test.exe"),
     ["-headless", "-update-port", "-1", "-data", resolve(root, `.build/ui-${Date.now()}`)],
     { cwd: root, windowsHide: true, env:info.title.startsWith('rooms: local')?{...process.env,PREFERANS_ROOMS_URL:'http://127.0.0.1:1'}:process.env },
   );

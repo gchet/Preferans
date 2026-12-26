@@ -8,10 +8,8 @@ param(
     [switch]$Draft,
     [switch]$CheckOnly,
     [switch]$NoDownload,
-    [ValidateSet('On','Off')][string]$AI = 'Off',
     [int]$VersionCode = 0,
     [string]$AndroidSdk = '',
-    [string]$Zig = '',
     [string]$Gradle = ''
 )
 # The source tag must already be pushed. Existing private publishing is unchanged.

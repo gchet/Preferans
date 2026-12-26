@@ -11,7 +11,7 @@ if ($destinationPath -eq $root -or (Test-Path -LiteralPath $destinationPath)) {
 }
 Push-Location $root
 try {
-    $paths = @(& git -c core.quotepath=false ls-files --cached --others --exclude-standard)
+    $paths = @(& git -c core.quotepath=false ls-files --cached --others --exclude-standard) | Where-Object { $_ -ne 'VPS-CONFIG.md' } # server notes stay private
     if ($LASTEXITCODE -ne 0) { throw 'Cannot list source files.' }
     $files = @($paths | Sort-Object -Unique | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
     foreach ($path in $files) {

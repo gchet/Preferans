@@ -21,3 +21,7 @@ button.voice-mic:focus-visible, .voice-speaker:focus-visible { outline: 2px soli
 @media (min-width: 701px) and (max-width: 950px) {
   .hand-label :is(.voice-mic,.voice-speaker) { width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 3px; margin-left: 0; }
 }
+
+
+.all-bots-voice{display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 4px;border-left:1px solid currentColor}
+.bot-mic:disabled{opacity:.75;cursor:default}

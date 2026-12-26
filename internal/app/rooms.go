@@ -118,7 +118,7 @@ func (a *App) initRooms() {
 }
 func (a *App) roomRequest(q rooms.Request) (rooms.Response, error) {
 	if q.Op == "join" || q.Op == "poll" {
-		enabled := config.AIEnabled
+		enabled := true
 		q.Platform, q.AIEnabled = runtime.GOOS, &enabled
 	}
 	if q.Op == "create" {

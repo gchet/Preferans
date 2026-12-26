@@ -9,10 +9,8 @@ param(
     [switch]$CheckOnly,
     [switch]$SourceRepository,
     [switch]$NoDownload,
-    [ValidateSet('On','Off')][string]$AI = 'Off',
     [ValidateRange(0,2147483647)][int]$VersionCode = 0,
     [string]$AndroidSdk = '',
-    [string]$Zig = '',
     [string]$Gradle = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -71,7 +69,6 @@ try {
     $remoteHead = Read-DistributionRepository
     $releases = @((Invoke-Gh @('api', '--paginate', "repos/$Repository/releases?per_page=100", '--jq', '.[].tag_name')) -split "`n")
     if ($releases -contains $Tag) { throw "Release $Tag уже существует. Перезапись запрещена; используйте новый тег." }
-    Write-Host "AI: $AI (по умолчанию публикация без ИИ)."
     Write-Host "Checked: $Repository; source repository: $SourceRepository; tag $Tag, commit $sourceCommit."
     if ($CheckOnly) {
         Write-Host 'Проверка завершена. Сборка, изменение репозитория и публикация не выполнялись.'
@@ -81,7 +78,7 @@ try {
     if (!$VersionCode) { $VersionCode = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
     $versionName = $Tag.Substring(1)
     $buildArgs = @('-NoProfile','-File',(Join-Path $projectRoot 'build.ps1'),'-Target','All',
-        '-AI',$AI,'-VersionCode',"$VersionCode",'-VersionName',$versionName,'-AndroidSdk',$AndroidSdk,'-Zig',$Zig)
+        '-VersionCode',"$VersionCode",'-VersionName',$versionName,'-AndroidSdk',$AndroidSdk)
     if ($Gradle) { $buildArgs += @('-Gradle',$Gradle) }
     if ($SourceRepository) { $buildArgs += '-Public' }
     & pwsh @buildArgs
@@ -91,11 +88,9 @@ try {
     if ($LASTEXITCODE -ne 0 -or $afterCommit -ne $sourceCommit -or $dirty.Count) {
         throw 'Исходники изменились во время сборки. Публикация остановлена.'
     }
-
-    $expectedAI = $AI -eq 'On'
     $windowsMetadata = Get-Content -LiteralPath (Join-Path $projectRoot 'dist/Preferans.build.json') -Raw | ConvertFrom-Json
     $windowsHash = (Get-FileHash -LiteralPath (Join-Path $projectRoot 'dist/Preferans.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($windowsMetadata.aiEnabled -ne $expectedAI -or $windowsMetadata.sha256 -ne $windowsHash) { throw 'Windows AI build flag or binary hash mismatch.' }
+    if ($windowsMetadata.sha256 -ne $windowsHash) { throw 'Windows binary hash mismatch.' }
 
     $packageDir = Join-Path $projectRoot ".build/releases/$Tag"
     $null = New-Item -ItemType Directory -Force -Path $packageDir
@@ -118,7 +113,7 @@ try {
     $checksums | Set-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Encoding utf8NoBOM
     $files += 'SHA256SUMS.txt'
     $notesPath = Join-Path $packageDir 'release-notes.md'
-    "$Notes`n`nWindows: Preferans.exe (требуется WebView2 Runtime).`nAndroid: Preferans.apk (Android 8+, ARM64; прямая установка, debug-подпись).`n`nВерсия Android: $versionName ($VersionCode). ИИ: $AI.`nSHA-256 файлов: SHA256SUMS.txt." |
+    "$Notes`n`nWindows: Preferans.exe (требуется WebView2 Runtime).`nAndroid: Preferans.apk (Android 8+, ARM64; прямая установка, debug-подпись).`n`nВерсия Android: $versionName ($VersionCode).`nSHA-256 файлов: SHA256SUMS.txt." |
         Set-Content -LiteralPath $notesPath -Encoding utf8NoBOM
 
     # Recheck immediately before the first write to GitHub.

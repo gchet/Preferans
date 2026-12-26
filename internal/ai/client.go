@@ -27,9 +27,16 @@ type Model struct {
 	KeyID       string  `json:"keyID"`
 	MaxTokens   int     `json:"maxTokens"`
 	Temperature float64 `json:"temperature"`
+	// ConversationOnly marks a model that may only produce table talk; it is
+	// never asked to choose game actions.
+	ConversationOnly bool   `json:"conversationOnly,omitempty"`
+	TTSModel         string `json:"ttsModel,omitempty"`
+	VoiceName        string `json:"voiceName,omitempty"`
 }
 
 var safeID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var safeModelName = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,128}$`)
+var safeVoiceName = regexp.MustCompile(`^[a-zA-Z0-9 _-]{1,40}$`)
 
 func (m Model) Validate() error {
 	if !safeID.MatchString(m.ID) || len(m.ID) > 128 || strings.TrimSpace(m.Alias) == "" || len([]rune(m.Alias)) > 40 || strings.TrimSpace(m.Model) == "" || len(m.Model) > 200 {
@@ -41,6 +48,12 @@ func (m Model) Validate() error {
 	}
 	if m.MaxTokens < 1 || m.MaxTokens > 131072 || math.IsNaN(m.Temperature) || math.IsInf(m.Temperature, 0) || m.Temperature < 0 || m.Temperature > 2 {
 		return errors.New("invalid-parameters")
+	}
+	if m.TTSModel != "" && !safeModelName.MatchString(m.TTSModel) {
+		return errors.New("invalid-voice")
+	}
+	if m.VoiceName != "" && !safeVoiceName.MatchString(m.VoiceName) {
+		return errors.New("invalid-voice")
 	}
 	return nil
 }

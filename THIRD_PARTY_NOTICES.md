@@ -54,5 +54,5 @@ The following notices are copied verbatim from the installed, pinned dependency 
 ## Build tools and wrapper
 
 Gradle Wrapper 8.13: Apache-2.0, Gradle authors; license headers are preserved in android/gradlew and android/gradlew.bat. [License](docs/licenses/gradle/LICENSE).
-Node, Vite, TypeScript, Playwright, the Kotlin compiler, Android Gradle Plugin, Zig and Inkscape are build tools; they are not relicensed by this project. npm license metadata is recorded in web/package-lock.json.
+Node, Vite, TypeScript, Playwright, the Kotlin compiler, Android Gradle Plugin, MinGW-w64 and Inkscape are build tools; they are not relicensed by this project. npm license metadata is recorded in web/package-lock.json.
 Windows WebView2 Runtime and Android System WebView are supplied separately by their platform vendors.

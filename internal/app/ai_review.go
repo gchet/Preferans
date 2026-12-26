@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"preferans/config"
 	"preferans/internal/ai"
 	"preferans/internal/game"
 	"preferans/locales"
@@ -79,9 +78,6 @@ func (a *App) holdAIReviewLocked(s *game.State, r *aiRequest, m ai.Model, key st
 }
 
 func (a *App) ContinueAIReview(id string) error {
-	if !config.AIEnabled {
-		return aiError("build-disabled")
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	review := a.ai.review

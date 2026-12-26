@@ -27,20 +27,18 @@ jobs:
         working-directory: web
       - run: go test ./config ./internal/... ./mobile
       - run: go vet ./config ./internal/... ./cmd/signaling ./mobile
-      - run: go test -tags noai ./internal/app -run TestNoAI -count=1
       - name: Build isolated UI backends
         run: |
           mkdir -p .build dist
           CGO_ENABLED=0 go build -o .build/signaling-test.exe ./cmd/signaling
           CGO_ENABLED=0 go build -o .build/preferans-test.exe ./cmd/preferans
-          CGO_ENABLED=0 go build -tags noai -o dist/Preferans-NoAI.exe ./cmd/preferans
       - name: Build public-default backend
         run: |
           printf '{}' > config/local/build.json
           cd web
           npm run build
           cd ..
-          CGO_ENABLED=0 go build -tags noai -o .build/preferans-public-test.exe ./cmd/preferans
+          CGO_ENABLED=0 go build -o .build/preferans-public-test.exe ./cmd/preferans
           node scripts/prepare-ui-tests.mjs
           cd web
           npm run build
