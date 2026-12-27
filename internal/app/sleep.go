@@ -102,8 +102,8 @@ func (a *App) wake(why string) {
 	a.mu.Lock()
 	a.sleepIdleSince = time.Time{}
 	a.rooms.failures, a.rooms.retryAt = 0, time.Time{}
-	if a.lobbyEnabled {
-		a.lobbyReady, a.lobbyGatherSince = false, time.Now()
+	if a.lobbyEnabled && !a.lobbyReady {
+		a.lobbyGatherSince = time.Now() // сбор уже завершён — не показываем его заново после сна
 	}
 	a.mu.Unlock()
 	a.p2pLog("сон: устройство проснулось: " + why)

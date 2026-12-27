@@ -42,6 +42,14 @@ func lobbyState(a *App) (url, host string) {
 	return a.rooms.url, a.lobbyHost
 }
 
+// fastLobbySettle сокращает выдержку перед сменой сервиса комнат, чтобы тесты выбора ведущего не ждали 20 секунд.
+func fastLobbySettle(t *testing.T) {
+	t.Helper()
+	old := lobbyHostSettle
+	lobbyHostSettle = 300 * time.Millisecond
+	t.Cleanup(func() { lobbyHostSettle = old })
+}
+
 // Публичное лобби: игроки ничего не вводят, самая старая установка становится ведущей сервиса комнат,
 // остальные следуют за ней; при исчезновении ведущего сервис переходит к следующему.
 func TestLobbyElectsOldestAndFailsOver(t *testing.T) {
@@ -50,6 +58,7 @@ func TestLobbyElectsOldestAndFailsOver(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	a, b := New(t.TempDir()), New(t.TempDir())
 	defer b.Close()
@@ -87,6 +96,7 @@ func TestLobbyReplicatesRoomCatalogAcrossFailover(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	a, b := New(t.TempDir()), New(t.TempDir())
 	defer b.Close()
@@ -129,6 +139,7 @@ func TestLobbyMovesPlayerInRoomToElectedHost(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	a, b := New(t.TempDir()), New(t.TempDir())
 	defer a.Close()
@@ -180,6 +191,7 @@ func TestLobbyFindsRememberedHostWhenNtfyIsDown(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	dirB := t.TempDir()
 	a, b := New(t.TempDir()), New(dirB)
@@ -217,6 +229,7 @@ func TestLobbyPrefersDesktopOverOlderMobile(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	phone, pc := New(t.TempDir()), New(t.TempDir())
 	defer phone.Close()
@@ -239,6 +252,7 @@ func TestLobbySkipsUnreachableHost(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	// «Мёртвый» ведущий: живой узел, который не обслуживает запросы комнат
 	dead, err := p2p.NewNode(p2p.Config{LoopbackOnly: true})
@@ -293,6 +307,7 @@ func TestLobbyBlocksRoomCreationWhileLiveCandidateUnreachable(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	dead, err := p2p.NewNode(p2p.Config{LoopbackOnly: true})
 	if err != nil {
@@ -345,6 +360,7 @@ func TestLobbyEveryDeviceAnnounces(t *testing.T) {
 	oldURL, oldPeriod := p2p.NtfyURL, lobbyPeriod
 	p2p.NtfyURL, lobbyPeriod = ts.URL, 250*time.Millisecond
 	defer func() { p2p.NtfyURL, lobbyPeriod = oldURL, oldPeriod }()
+	fastLobbySettle(t)
 
 	a, b := New(t.TempDir()), New(t.TempDir())
 	defer a.Close()

@@ -260,8 +260,21 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 	// skipped — лучший кандидат жив (его объявление свежее), но этому устройству недоступен: он может быть доступен
 	// другим игрокам, и тогда они выберут не того ведущего. Пока так, новые комнаты не создаются (см. lobbyUnsettled).
 	skipped := false
+	currentFailed := false
+	a.mu.Lock()
+	curHost := a.lobbyHost
+	a.mu.Unlock()
 	for _, winner := range ranked {
 		if winner.ID == self.ID {
+			if a.lobbyDeferSwitch(winner.ID, self.ID, ranked, currentFailed) {
+				a.lobbyLog(fmt.Sprintf("лобби: смена сервиса комнат на %s отложена (игрок в комнате или новый ведущий ещё не стабилен)", shortID(winner.ID)))
+				a.setLobbyUnsettled(skipped)
+				a.setLobbyDiverged(skipped)
+				a.lobbyAnnounce(ctx, node, since)
+				a.lobbyRetry++
+				a.syncOthers(node, ranked, self.ID)
+				return
+			}
 			a.lobbyLog(fmt.Sprintf("лобби: ведущий комнат — это устройство (живых кандидатов: %d)", len(cands)))
 			// Прежний ведущий мог создавать комнаты без нас: перед объявлением вливаем их каталог в свой.
 			unreachable := skipped
@@ -276,6 +289,9 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 					}
 				}
 			}
+			a.mu.Lock()
+			a.lobbyElected = len(ranked) > 1
+			a.mu.Unlock()
 			a.setLobbyUnsettled(unreachable)
 			a.setLobbyDiverged(skipped)
 			a.setLobbyReady()
@@ -287,6 +303,9 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 		a.lobbyLog(fmt.Sprintf("лобби: ведущий комнат — %s (живых кандидатов: %d)", shortID(winner.ID), len(cands)))
 		synced := a.syncRooms(ctx, node, winner.Invite())
 		if !synced {
+			if curHost != "" && winner.ID == curHost {
+				currentFailed = true // нынешний ведущий не отвечает: на следующего переключаемся без выдержки
+			}
 			if a.lobbyPeerGone(winner, node.LANPeers()) {
 				a.lobbyLog(fmt.Sprintf("лобби: кандидат %s не отвечает: порт из его объявления закрыт, маячков нет, нового объявления нет — приложение на нём закрыто, не ждём", shortID(winner.ID)))
 				continue
@@ -307,6 +326,14 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 			continue
 		}
 		a.lobbyOK(winner.ID)
+		if a.lobbyDeferSwitch(winner.ID, self.ID, ranked, currentFailed) {
+			a.lobbyLog(fmt.Sprintf("лобби: смена сервиса комнат на %s отложена (игрок в комнате или новый ведущий ещё не стабилен)", shortID(winner.ID)))
+			a.setLobbyUnsettled(skipped)
+			a.setLobbyDiverged(skipped)
+			a.lobbyAnnounce(ctx, node, since)
+			a.lobbyRetry++
+			return
+		}
 		a.setLobbyUnsettled(skipped)
 		a.setLobbyDiverged(skipped)
 		a.setLobbyReady()
@@ -318,6 +345,68 @@ func (a *App) lobbyTick(node *p2p.Node, since int64) {
 		a.syncOthers(node, ranked, winner.ID)
 		return
 	}
+}
+
+// lobbyHostSettle — сколько новый ведущий должен продержаться лучшим, прежде чем сменить рабочий сервис комнат.
+// Кратковременная смена relay-адресов у настольного узла (AutoNAT/AutoRelay: «публичная» ↔ «за NAT») не должна
+// дёргать всех игроков между сервисами: смена сервиса сбрасывает живое состояние комнаты (участники, стол, голос).
+var lobbyHostSettle = 20 * time.Second
+
+// lobbyDeferSwitch решает, отложить ли переключение сервиса комнат на winner. self — peer ID этого устройства.
+// - Пока игрок в комнате, рабочий сервис не меняем: живое состояние комнаты не реплицируется, и переключение
+//   заставило бы всех заново входить в комнату и поднимать голос. Исключение — нынешний ведущий перестал отвечать
+//   или пропал из живых объявлений (currentFailed / его нет в ranked).
+// - Вне комнаты новый ведущий должен продержаться лучшим lobbyHostSettle, иначе кратковременная смена статуса relay
+//   снова переключит сервис туда-обратно.
+func (a *App) lobbyDeferSwitch(winner, self string, ranked []p2p.Announcement, currentFailed bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cur := a.lobbyHost
+	if cur == "" {
+		cur = self // пусто — сервис этого устройства
+	}
+	clearPref := func() { a.lobbyPrefID, a.lobbyPrefSince = "", time.Time{} }
+	if winner == cur {
+		clearPref()
+		return false
+	}
+	if !a.lobbyReady || currentFailed {
+		clearPref()
+		return false
+	}
+	// Нынешний удалённый ведущий пропал из живых объявлений: переключаемся сразу, не дожидаясь выдержки.
+	if a.lobbyHost != "" {
+		alive := false
+		for _, an := range ranked {
+			if an.ID == a.lobbyHost {
+				alive = true
+				break
+			}
+		}
+		if !alive {
+			clearPref()
+			return false
+		}
+	}
+	if a.rooms.config.Current != "" && a.rooms.config.Current != localRoomID {
+		// Своя комната до первого выбора ведущего: переходим к избранному ведущему вместе с каталогом (см. syncRooms),
+		// иначе игрок остался бы в расколе. Уже выбранный сервис (свой или чужой) в комнате не меняем.
+		if a.lobbyHost == "" && !a.lobbyElected {
+			clearPref()
+			return false
+		}
+		clearPref()
+		return true
+	}
+	if a.lobbyPrefID != winner {
+		a.lobbyPrefID, a.lobbyPrefSince = winner, time.Now()
+		return true
+	}
+	if time.Since(a.lobbyPrefSince) < lobbyHostSettle {
+		return true
+	}
+	clearPref()
+	return false
 }
 
 // noteHeldLeader объясняет в журнале, почему лучший ведущий недоступен и как долго вход в комнаты ждёт его: не чаще раза
@@ -602,6 +691,9 @@ func (a *App) applyLobbyService(url, hostID string) {
 	a.lobbyHost = hostID
 	a.rooms.url = url
 	if !same {
+		if hostID != "" {
+			a.lobbyElected = false
+		}
 		go a.p2pLog(fmt.Sprintf("лобби: сервис комнат переключён (ведущий %s; игрок в комнате: %t)", map[bool]string{true: "это устройство", false: shortID(hostID)}[hostID == ""], inRoom))
 		a.rooms.generation++
 		a.rooms.offer = nil
@@ -621,8 +713,8 @@ func (a *App) NetworkChanged() {
 	node := a.currentNode()
 	a.mu.Lock()
 	a.rooms.failures, a.rooms.retryAt = 0, time.Time{} // сеть изменилась: опрос комнаты без паузы
-	if a.lobbyEnabled {
-		a.lobbyReady, a.lobbyGatherSince = false, time.Now() // после смены сети сервис комнат определяется заново
+	if a.lobbyEnabled && !a.lobbyReady {
+		a.lobbyGatherSince = time.Now() // сбор уже завершён — не показываем его заново при возврате на экран
 	}
 	a.mu.Unlock()
 	if node == nil {

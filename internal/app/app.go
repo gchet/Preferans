@@ -135,6 +135,9 @@ type App struct {
 	lobbyStart          time.Time            // под a.mu: когда включено лобби (запуск приложения)
 	lobbyReady          bool                 // под a.mu: лобби определило ведущего после запуска или смены сети
 	lobbyGatherSince    time.Time            // под a.mu: с какого момента идёт сбор игроков (для предела ожидания)
+	lobbyPrefID         string               // под a.mu: кандидат в ведущие, которому уступаем место после стабилизации
+	lobbyPrefSince      time.Time            // под a.mu: с какого момента этот кандидат впереди по приоритету
+	lobbyElected        bool                 // под a.mu: своё устройство выбрано ведущим среди других живых кандидатов
 	lobbyUnsettledSince time.Time            // под a.mu: с какого момента часть живых игроков недоступна этому устройству
 	lobbyRefused        map[string]time.Time // под a.mu: когда по адресам из объявления кандидата пришёл отказ «connection refused» (порт закрыт)
 	lobbySkipWait       bool                 // под a.mu: игрок прервал ожидание сбора и сервиса комнат; сбрасывается при смене комнаты
