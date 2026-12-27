@@ -98,11 +98,16 @@ func TestNetworkChangedKeepsLobbyReady(t *testing.T) {
 	}
 	a.mu.Unlock()
 
+	// Комнату убираем: wake запускает фоновый опрос комнаты, который не должен работать с каталогом после закрытия теста.
+	a.mu.Lock()
+	old := a.lobbyGatherSince
+	a.rooms.config.Current = ""
+	a.mu.Unlock()
 	a.sleepLvl.Store(sleepDeep)
 	a.wake("test")
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.lobbyReady || a.gatheringLocked() {
+	if !a.lobbyReady || a.lobbyGatherSince != old {
 		t.Fatal("пробуждение не должно сбрасывать завершённый сбор игроков")
 	}
 }
