@@ -86,6 +86,10 @@ func (a *App) RPC(r Request) (any, error) {
 		return game.BuildHint(r.Rules, r.Players)
 	case "update-check":
 		return a.CheckUpdate(r.Version)
+	case "update-versions":
+		return a.UpdateVersions()
+	case "update-select":
+		return a.SelectUpdate(r.Version)
 	case "update-install":
 		return nil, a.InstallUpdate()
 	case "client-error":

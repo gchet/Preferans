@@ -49,6 +49,46 @@ func githubStub(t *testing.T, version string, exe, apk []byte, badSum bool, hits
 	return c
 }
 
+// githubVersionsStub отдаёт список нескольких выпусков и их файлы по конкретному тегу.
+func githubVersionsStub(t *testing.T, versions map[string]string, hits *int32) *selfupdate.Client {
+	t.Helper()
+	exe := func(v string) []byte { return []byte(versions[v] + "-exe") }
+	apk := func(v string) []byte { return []byte(versions[v] + "-apk") }
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	assets := func(v string) string {
+		return fmt.Sprintf(`{"name":"Preferans.exe","browser_download_url":%q},{"name":"Preferans.apk","browser_download_url":%q},{"name":"SHA256SUMS.txt","browser_download_url":%q}`,
+			srv.URL+"/dl/"+v+"/Preferans.exe", srv.URL+"/dl/"+v+"/Preferans.apk", srv.URL+"/dl/"+v+"/SHA256SUMS.txt")
+	}
+	mux.HandleFunc("/repos/owner/repo/releases", func(w http.ResponseWriter, r *http.Request) {
+		if hits != nil {
+			atomic.AddInt32(hits, 1)
+		}
+		items := make([]string, 0, len(versions))
+		for v := range versions {
+			items = append(items, fmt.Sprintf(`{"tag_name":"v%s","html_url":"http://example/release","draft":false,"prerelease":false,"assets":[%s]}`, v, assets(v)))
+		}
+		fmt.Fprintf(w, "[%s]", strings.Join(items, ","))
+	})
+	for v := range versions {
+		version := v
+		mux.HandleFunc("/repos/owner/repo/releases/tags/v"+version, func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"tag_name":"v%s","html_url":"http://example/release","draft":false,"prerelease":false,"assets":[%s]}`, version, assets(version))
+		})
+		mux.HandleFunc("/dl/"+version+"/Preferans.exe", func(w http.ResponseWriter, r *http.Request) { w.Write(exe(version)) })
+		mux.HandleFunc("/dl/"+version+"/Preferans.apk", func(w http.ResponseWriter, r *http.Request) { w.Write(apk(version)) })
+		mux.HandleFunc("/dl/"+version+"/SHA256SUMS.txt", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, "%s  Preferans.exe\n%s  Preferans.apk\n", sumOf(exe(version)), sumOf(apk(version)))
+		})
+	}
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := selfupdate.New()
+	c.API, c.Repository = srv.URL, "owner/repo"
+	c.AllowHost = func(*url.URL) bool { return true }
+	return c
+}
+
 func supportUpdates(t *testing.T, install bool) {
 	t.Helper()
 	oldSupported, oldInstall := updateSupported, selfInstallable
@@ -211,6 +251,73 @@ func TestInstallUpdateRejectsCorruptedDownload(t *testing.T) {
 		if _, err := os.Stat(leftover); err == nil {
 			t.Fatal("остался", leftover)
 		}
+	}
+}
+
+func TestManualUpdateListsVersionsAndInstallsChosenWithoutNewerCheck(t *testing.T) {
+	supportUpdates(t, true)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "Preferans.exe")
+	os.WriteFile(exe, []byte("installed"), 0o755)
+	oldExec, oldRestart := executablePath, restartExecutable
+	executablePath = func() (string, error) { return exe, nil }
+	restarted := make(chan string, 1)
+	restartExecutable = func(path string, args []string) error { restarted <- path; return nil }
+	t.Cleanup(func() { executablePath, restartExecutable = oldExec, oldRestart })
+
+	a := New(t.TempDir())
+	defer a.Close()
+	quit := make(chan struct{}, 1)
+	a.quit = func() { quit <- struct{}{} }
+	var hits int32
+	a.updater = githubVersionsStub(t, map[string]string{"2.0.3": "old", "2.0.9": "middle", "2.0.12": "latest"}, &hits)
+
+	// Автообновление выключено: автоматическая проверка не обращается к GitHub,
+	// а ручной выбор версий работает и позволяет поставить любую (включая не новее установленной).
+	off := false
+	p := a.Status().Appearance
+	p.AutoUpdate = &off
+	if err := a.SetAppearance(p); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := a.CheckUpdate("2.0.3"); info != nil || atomic.LoadInt32(&hits) != 0 {
+		t.Fatal("автоматическая проверка не должна обращаться к GitHub")
+	}
+	versions, err := a.UpdateVersions()
+	if err != nil || strings.Join(versions, ",") != "2.0.12,2.0.9,2.0.3" {
+		t.Fatalf("список версий: %v, %v", versions, err)
+	}
+	info, err := a.SelectUpdate("2.0.3")
+	if err != nil || info == nil || info.Version != "2.0.3" || !info.CanInstall || info.APKSHA256 != sumOf([]byte("old-apk")) {
+		t.Fatalf("выбор версии: %+v %v", info, err)
+	}
+	if err := a.InstallUpdate(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case path := <-restarted:
+		if path != exe {
+			t.Fatal(path)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("перезапуск не выполнен")
+	}
+	select {
+	case <-quit:
+	case <-time.After(5 * time.Second):
+		t.Fatal("старый процесс не завершается")
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "old-exe" {
+		t.Fatalf("установлена не выбранная версия: %q", b)
+	}
+}
+
+func TestSelectUpdateRejectsInvalidVersion(t *testing.T) {
+	supportUpdates(t, true)
+	a := New(t.TempDir())
+	defer a.Close()
+	if _, err := a.SelectUpdate("../evil"); err == nil || !strings.Contains(err.Error(), "Не удалось получить версию") {
+		t.Fatalf("%v", err)
 	}
 }
 

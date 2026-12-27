@@ -1674,6 +1674,10 @@ body.at-table .playing-field .speech {
 /* Подпись и числовое поле в одной строке; поле по высоте равно тексту подписи. */
 .settings-inline { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #bcc8d7; margin: 0 0 17px; }
 .settings-inline input { width: 14ch; min-height: 0; height: 1.6em; padding: 0 6px; margin: 0; box-sizing: border-box; text-align: center; }
+.update-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.update-row .check { margin: 0; }
+.update-row button { flex: 0 0 auto; padding: 8px 14px; min-height: 36px; }
+.app-confirm .app-select-value { width: 100%; margin: 8px 0; }
 #settings-form > [hidden] { display: none; }
 #settings-form > .primary { margin-top: 12px; }
 .deal-list { margin-top: 8px; }

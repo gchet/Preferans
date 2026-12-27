@@ -3225,6 +3225,81 @@ test('update: automatic update setting is on by default, can be switched off and
   await saveSettings(page);
   await expect.poll(() => saved?.autoUpdate).toBe(true);
 });
+
+test('update: manual button lists versions descending and installs chosen one without newer check', async ({page}) => {
+  await androidShell(page);
+  const versions = ['2.0.12', '2.0.9', '2.0.3'];
+  let saved: any = null, selected = '', installs = 0, listRequests = 0;
+  await page.route('**/api', async route => {
+    const req = route.request().postDataJSON();
+    if (req.action === 'update-check') return route.fulfill({json: {data: null}});
+    if (req.action === 'update-versions') { listRequests++; return route.fulfill({json: {data: versions}}); }
+    if (req.action === 'update-select') {
+      selected = req.version;
+      return route.fulfill({json: {data: {...updateInfo, version: req.version, canInstall: true}}});
+    }
+    if (req.action === 'update-install') { installs++; return route.fulfill({json: {data: null}}); }
+    if (req.action === 'appearance') saved = req.appearance;
+    if (req.action === 'status') {
+      const response = await route.fetch(), body = await response.json();
+      if (installs) body.data.update = {state: 'downloading', version: selected, progress: 42, canInstall: true};
+      return route.fulfill({response, json: body});
+    }
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.getByRole('button', {name: 'Настройки', exact: true}).click();
+  await page.getByRole('tab', {name: 'Подключение', exact: true}).click();
+  const row = page.locator('.update-row');
+  await expect(row.getByRole('button', {name: 'Обновить', exact: true})).toBeVisible();
+  await row.getByLabel('Автоматическое обновление', {exact: true}).uncheck();
+  await expect.poll(() => saved?.autoUpdate).toBe(false);
+  await row.getByRole('button', {name: 'Обновить', exact: true}).click();
+  const dialog = page.locator('dialog.app-confirm');
+  await expect(dialog).toContainText('Выбор версии');
+  const select = dialog.getByLabel('Версия с GitHub');
+  await expect(select.locator('option')).toHaveText(versions);
+  await expect(select).toHaveValue('2.0.12');
+  await select.selectOption('2.0.3');
+  await dialog.getByRole('button', {name: 'Установить', exact: true}).click();
+  await expect.poll(() => selected).toBe('2.0.3');
+  await expect.poll(() => installs).toBe(1);
+  await expect(page.locator('#notice')).toContainText('Скачивание обновления… 42%');
+  expect(listRequests).toBe(1);
+  await page.reload();
+  await page.getByRole('button', {name: 'Настройки', exact: true}).click();
+  await page.getByRole('tab', {name: 'Подключение', exact: true}).click();
+  await page.locator('.update-row').getByLabel('Автоматическое обновление', {exact: true}).check();
+  await expect.poll(() => saved?.autoUpdate).toBe(true);
+});
+
+test('update: manual selection defaults to latest and passes its APK to the Android installer', async ({page}) => {
+  await androidShell(page);
+  let selected = '';
+  await page.route('**/api', route => {
+    const req = route.request().postDataJSON();
+    if (req.action === 'update-check') return route.fulfill({json: {data: null}});
+    if (req.action === 'update-versions') return route.fulfill({json: {data: ['2.0.12', '2.0.9']}});
+    if (req.action === 'update-select') {
+      selected = req.version;
+      const apkUrl = `https://github.com/gchet/Preferans/releases/download/v${req.version}/Preferans.apk`;
+      return route.fulfill({json: {data: {...updateInfo, version: req.version, apkUrl, apkSha256: 'b'.repeat(64)}}});
+    }
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.getByRole('button', {name: 'Настройки', exact: true}).click();
+  await page.getByRole('tab', {name: 'Подключение', exact: true}).click();
+  await page.locator('.update-row').getByRole('button', {name: 'Обновить', exact: true}).click();
+  const dialog = page.locator('dialog.app-confirm');
+  await expect(dialog.getByLabel('Версия с GitHub')).toHaveValue('2.0.12');
+  await dialog.getByRole('button', {name: 'Установить', exact: true}).click();
+  await expect.poll(() => selected).toBe('2.0.12');
+  await expect.poll(() => page.evaluate(() => (window as any).installs)).toEqual([
+    ['https://github.com/gchet/Preferans/releases/download/v2.0.12/Preferans.apk', 'b'.repeat(64)],
+  ]);
+});
+
 test('pool and mountain show a running tally like a handwritten score sheet', async ({page}) => {
   await page.route('http://signaling.example.org:8080/**', route => route.fulfill({json:{}}));
   await page.goto(url);
@@ -3371,7 +3446,7 @@ test('settings: the Play tab saves on change, the Save button stays on the Rules
   await expect(page.locator('#settings-play [name="local-only"]')).toBeVisible();
   await expect(page.locator('#settings-play [name="pass-price-hint"]')).toBeChecked();
   await expect(page.locator('#settings-play [name="pool-dots"]')).toBeChecked();
-  await expect(page.locator('#settings-play [name="bot-bid-risk"]')).toHaveValue('0.05');
+  await expect(page.locator('#settings-play [name="bot-bid-risk"]')).toHaveCount(0);
   await expect(page.locator('#settings-play [name="debug-auction"]')).toBeVisible();
   await expect(page.locator('#settings-play [name="debug-play"]')).toBeVisible();
   await expect(save).toBeHidden();
@@ -3385,7 +3460,6 @@ test('settings: the Play tab saves on change, the Save button stays on the Rules
   await page.locator('[data-settings-tab="play"]').click();
   await page.locator('[name="pool-dots"]').uncheck();
   await page.locator('[name="pass-price-hint"]').uncheck();
-  await page.locator('[name="bot-bid-risk"]').fill('0.2');
   await page.locator('[name="debug-play"]').check();
   // No Save pressed: closing and reopening shows the stored values.
   await page.waitForTimeout(600);
@@ -3394,7 +3468,6 @@ test('settings: the Play tab saves on change, the Save button stays on the Rules
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   await expect(page.locator('[name="pool-dots"]')).not.toBeChecked();
   await expect(page.locator('[name="pass-price-hint"]')).not.toBeChecked();
-  await expect(page.locator('[name="bot-bid-risk"]')).toHaveValue('0.2');
   await expect(page.locator('[name="debug-play"]')).toBeChecked();
 });
 
@@ -3418,6 +3491,8 @@ test('voice boost setting is hidden outside the Android app', async ({page}) => 
 });
 
 test('voice boost setting is saved on this device and restored after reload', async ({page}) => {
+  // The pretended old Android version is offered the real latest release; refuse it.
+  await page.addLocatorHandler(page.getByText('Есть новая версия'), async () => { await page.getByRole('button',{name:'Нет',exact:true}).click(); });
   await page.addInitScript(() => { (window as unknown as {PreferansAndroid: object}).PreferansAndroid = {getVersionName: () => '2.0.17'}; });
   await page.goto(url);
   await page.getByRole('button',{name:'Настройки',exact:true}).click();

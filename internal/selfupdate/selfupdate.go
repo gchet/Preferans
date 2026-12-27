@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +24,9 @@ const (
 	DefaultAPI        = "https://api.github.com"
 	DefaultRepository = "gchet/Preferans"
 
-	maxMetadata = 1 << 20   // ответ API и SHA256SUMS.txt
-	maxDownload = 256 << 20 // файл выпуска
+	maxMetadata  = 1 << 20   // ответ API и SHA256SUMS.txt
+	maxReleases  = 4 << 20   // список выпусков GitHub
+	maxDownload  = 256 << 20 // файл выпуска
 )
 
 var (
@@ -127,17 +129,26 @@ func (c *Client) get(ctx context.Context, rawURL, accept string, limit int64) ([
 	return data, nil
 }
 
-// Latest возвращает последний опубликованный (не черновик, не пре-релиз) выпуск.
-func (c *Client) Latest(ctx context.Context) (*Release, error) {
-	body, err := c.get(ctx, strings.TrimRight(c.API, "/")+"/repos/"+c.Repository+"/releases/latest", "application/vnd.github+json", maxMetadata)
-	if err != nil {
-		return nil, err
-	}
-	var raw apiRelease
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBad, err)
-	}
+func validRelease(raw apiRelease) bool {
 	if raw.Draft || raw.Prerelease || !tagRe.MatchString(raw.Tag) {
+		return false
+	}
+	var exe, apk, sums bool
+	for _, a := range raw.Assets {
+		switch a.Name {
+		case "Preferans.exe":
+			exe = true
+		case "Preferans.apk":
+			apk = true
+		case "SHA256SUMS.txt":
+			sums = true
+		}
+	}
+	return exe && apk && sums
+}
+
+func (c *Client) parseRelease(ctx context.Context, raw apiRelease) (*Release, error) {
+	if !validRelease(raw) {
 		return nil, ErrBad
 	}
 	r := &Release{Tag: raw.Tag, Version: strings.TrimPrefix(raw.Tag, "v"), PageURL: raw.HTMLURL}
@@ -172,16 +183,72 @@ func (c *Client) Latest(ctx context.Context) (*Release, error) {
 	return r, nil
 }
 
+// Latest возвращает последний опубликованный (не черновик, не пре-релиз) выпуск.
+func (c *Client) Latest(ctx context.Context) (*Release, error) {
+	body, err := c.get(ctx, strings.TrimRight(c.API, "/")+"/repos/"+c.Repository+"/releases/latest", "application/vnd.github+json", maxMetadata)
+	if err != nil {
+		return nil, err
+	}
+	var raw apiRelease
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBad, err)
+	}
+	return c.parseRelease(ctx, raw)
+}
+
+// Versions возвращает номера всех пригодных для установки выпусков по убыванию версии.
+// Контрольные суммы на этом этапе не скачиваются: они нужны только для выбранного выпуска.
+func (c *Client) Versions(ctx context.Context) ([]string, error) {
+	body, err := c.get(ctx, strings.TrimRight(c.API, "/")+"/repos/"+c.Repository+"/releases?per_page=100", "application/vnd.github+json", maxReleases)
+	if err != nil {
+		return nil, err
+	}
+	var raw []apiRelease
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBad, err)
+	}
+	var versions []string
+	for _, item := range raw {
+		if validRelease(item) {
+			versions = append(versions, strings.TrimPrefix(item.Tag, "v"))
+		}
+	}
+	sort.Slice(versions, func(i, j int) bool {
+		a, ok1 := parseVersion(versions[i])
+		b, ok2 := parseVersion(versions[j])
+		return ok1 && ok2 && greaterVersion(a, b)
+	})
+	return versions, nil
+}
+
+// Version возвращает конкретный выпуск по номеру (с проверкой SHA-256 его файлов).
+func (c *Client) Version(ctx context.Context, version string) (*Release, error) {
+	tag := "v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if !tagRe.MatchString(tag) {
+		return nil, ErrBad
+	}
+	body, err := c.get(ctx, strings.TrimRight(c.API, "/")+"/repos/"+c.Repository+"/releases/tags/"+tag, "application/vnd.github+json", maxMetadata)
+	if err != nil {
+		return nil, err
+	}
+	var raw apiRelease
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBad, err)
+	}
+	return c.parseRelease(ctx, raw)
+}
+
 // Newer: candidate строго новее current. Если current не похож на «x.y.z» (например, «dev»), обновление не предлагается.
 func Newer(current, candidate string) bool {
 	a, ok1 := parseVersion(current)
 	b, ok2 := parseVersion(candidate)
-	if !ok1 || !ok2 {
-		return false
-	}
+	return ok1 && ok2 && greaterVersion(b, a)
+}
+
+func greaterVersion(a, b [3]int) bool {
 	for i := range a {
 		if a[i] != b[i] {
-			return b[i] > a[i]
+			return a[i] > b[i]
 		}
 	}
 	return false

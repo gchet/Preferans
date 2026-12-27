@@ -79,6 +79,45 @@ func (a *App) CheckUpdate(current string) (*UpdateInfo, error) {
 	return &info, nil
 }
 
+// UpdateVersions возвращает все доступные на GitHub версии по убыванию для ручного выбора.
+// В отличие от CheckUpdate, не зависит от настройки автообновления.
+func (a *App) UpdateVersions() ([]string, error) {
+	if !updateSupported() {
+		return nil, locales.Errorf("go.update.not_supported")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	versions, err := a.updater.Versions(ctx)
+	if err != nil {
+		return nil, locales.Errorf("go.update.list_failed", err)
+	}
+	return versions, nil
+}
+
+// SelectUpdate принудительно подготавливает выбранную версию с GitHub без проверки «новее»
+// и без учёта настройки автообновления: пользователь может поставить любую версию из списка.
+func (a *App) SelectUpdate(version string) (*UpdateInfo, error) {
+	if !updateSupported() {
+		return nil, locales.Errorf("go.update.not_supported")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	rel, err := a.updater.Version(ctx, version)
+	if err != nil {
+		return nil, locales.Errorf("go.update.select_failed", version, err)
+	}
+	info := UpdateInfo{State: updateAvailable, Version: rel.Version, CanInstall: selfInstallable(), APKURL: rel.APKURL, APKSHA256: rel.APKSHA256}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.update.info.State == updateDownloading || a.update.info.State == updateInstalling {
+		copyInfo := a.update.info
+		return &copyInfo, nil
+	}
+	a.update = updateState{info: info, release: rel}
+	a.logLocked(locales.Text("go.update.selected"), rel.Version)
+	return &info, nil
+}
+
 func (a *App) updateStatusLocked() *UpdateInfo {
 	if a.update.info.State == "" {
 		return nil

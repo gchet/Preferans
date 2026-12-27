@@ -40,3 +40,60 @@ export function confirmDialog(message: string, acceptLabel: string, cancelLabel 
     cancel.focus();
   });
 }
+
+// Sorted options (first = default choice) inside the same in-app modal as confirmations.
+export function selectDialog(title: string, label: string, options: string[], acceptLabel: string, help?: string): Promise<string | null> {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'app-confirm';
+    dialog.setAttribute('aria-labelledby', 'app-select-title');
+    const heading = document.createElement('h2');
+    heading.id = 'app-select-title';
+    heading.textContent = title;
+    const row = document.createElement('label');
+    row.textContent = label;
+    const select = document.createElement('select');
+    select.id = 'app-select-value';
+    select.className = 'app-select-value';
+    for (const value of options) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      select.append(option);
+    }
+    row.append(select);
+    const actions = document.createElement('div');
+    actions.className = 'toolbar';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = t('web.confirm.cancel');
+    const accept = document.createElement('button');
+    accept.type = 'button';
+    accept.className = 'primary';
+    accept.textContent = acceptLabel;
+    cancel.onclick = () => dialog.close('cancel');
+    accept.onclick = () => dialog.close('accept');
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      dialog.close('cancel');
+    });
+    dialog.addEventListener('close', () => {
+      const accepted = dialog.returnValue === 'accept';
+      const value = select.value;
+      dialog.remove();
+      resolve(accepted && value ? value : null);
+    }, {once: true});
+    actions.append(cancel, accept);
+    dialog.append(heading, row);
+    if (help) {
+      const text = document.createElement('p');
+      text.className = 'muted';
+      text.textContent = help;
+      dialog.append(text);
+    }
+    dialog.append(actions);
+    document.body.append(dialog);
+    dialog.showModal();
+    select.focus();
+  });
+}

@@ -14,7 +14,6 @@ export interface Appearance {
   botReplies?: '' | 'addressed' | 'rare';
   logHeard?: boolean;
   shortPauseSec?: number;
-  botBidRisk?: number;
 	playerCount?: number;
 	poolTarget?: number;
   defaultRoom?: string;
