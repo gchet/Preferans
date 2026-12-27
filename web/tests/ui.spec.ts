@@ -3514,20 +3514,40 @@ test('every player switches the bot microphones and speakers for themselves', as
   expect(sent).not.toContain('ai-bot-mic');
 });
 
-for (const [name, voices, offered] of [['lacks a Ukrainian voice', {os:'windows', ru:true, uk:false}, true], ['has both voices', {os:'windows', ru:true, uk:true}, false]] as const) {
-  test(`voice instructions when the system ${name}`, async ({page}) => {
-    await page.route('**/api', async route => {
-      if (route.request().postDataJSON().action === 'system-voices') return route.fulfill({json:{data:voices}});
-      await route.continue();
-    });
-    await page.goto(url);
-    await page.getByRole('button',{name:'Настройки',exact:true}).click();
-    await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
-    const button = page.getByRole('button',{name:'Инструкция для голосов'});
-    if (!offered) { await expect(button).toBeDisabled(); return; }
-    await button.click();
-    await expect(page.locator('dialog.voice-help')).toContainText('SAPI 5');
-    await page.locator('dialog.voice-help button').click();
-    await expect(page.locator('dialog.voice-help')).toHaveCount(0);
+test('voice instructions are always available', async ({page}) => {
+  await page.goto(url);
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  await page.getByRole('button',{name:'Инструкция для голосов'}).click();
+  await expect(page.locator('dialog.voice-help')).toContainText('SAPI 5');
+  await page.locator('dialog.voice-help button').click();
+  await expect(page.locator('dialog.voice-help')).toHaveCount(0);
+});
+
+test('the speaker of the talking bot is animated', async ({page}) => {
+  await page.goto(url);
+  await page.getByLabel('Боты для отладки').check();
+  await clickIdle(page, page.getByRole('button', {name:'Создать стол →'}));
+  await expect(page.locator('.center.lobby')).toBeVisible();
+  // Three seconds of silence: 8 kHz, mono, 16 bit.
+  const wav = Buffer.alloc(44 + 48000);
+  wav.write('RIFF'); wav.writeUInt32LE(36 + 48000, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(48000, 40);
+  let said = false;
+  await page.route('**/api', async route => {
+    const action = route.request().postDataJSON().action;
+    if (action === 'ai-voice-poll') {
+      const events = said ? [] : [{seq:1, voice:{seat:1, name:'Бот 1', text:'Проверка', wav:wav.toString('base64')}}];
+      said = true;
+      return route.fulfill({json:{data:{events, last:1}}});
+    }
+    const response = await route.fetch(), body = await response.json();
+    if (action === 'status') { body.data.aiVoice = true; Object.assign(body.data.view, {aiVoiceBots:true, revision:body.data.view.revision + 500}); }
+    await route.fulfill({response, json:body});
   });
-}
+  const speaker = (which: string) => page.locator(`#app [data-bot-speaker="${which}"]`).first();
+  await expect(speaker('1')).toHaveClass(/speaking/);
+  await expect(speaker('2')).not.toHaveClass(/speaking/);
+  await expect(speaker('1')).not.toHaveClass(/speaking/, {timeout:10_000});
+});

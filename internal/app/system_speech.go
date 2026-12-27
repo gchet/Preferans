@@ -1,7 +1,5 @@
 package app
 
-import "runtime"
-
 // SystemSpeech is the speech synthesizer of the operating system: SAPI on Windows,
 // TextToSpeech on Android. It costs no quota and needs no key.
 type SystemSpeech interface {
@@ -34,22 +32,4 @@ func (a *App) voiceLanguageLocked() (string, bool) {
 		return "ru", true
 	}
 	return language, false
-}
-
-// SystemVoices tells the settings page which voices this device lacks. OS is
-// empty where the application has no system synthesizer at all.
-type SystemVoices struct {
-	OS string `json:"os"`
-	RU bool   `json:"ru"`
-	UK bool   `json:"uk"`
-}
-
-func (a *App) SystemVoices() SystemVoices {
-	a.mu.Lock()
-	speech := a.speech
-	a.mu.Unlock()
-	if speech == nil {
-		return SystemVoices{}
-	}
-	return SystemVoices{OS: runtime.GOOS, RU: speech.HasVoice("ru"), UK: speech.HasVoice("uk")}
 }

@@ -759,6 +759,7 @@ export class VoiceChat {
     for (const el of document.querySelectorAll<HTMLButtonElement>('[data-bot-speaker]')) {
       const all = el.dataset.botSpeaker === 'all';
       const on = all ? this.botTalk.bots.some(s => !this.mutedBots.has(s)) : !this.mutedBots.has(Number(el.dataset.botSpeaker));
+      el.classList.toggle('speaking', !all && this.aiSpeaking && Number(el.dataset.botSpeaker) === this.aiSeat);
       show(el, on, all ? t("web.voice.bots-speaker") : on ? t("web.voice.bot-speaker-on") : t("web.voice.bot-speaker-off"));
     }
     for (const el of document.querySelectorAll<HTMLButtonElement>('[data-solo-mic]')) {
@@ -858,6 +859,7 @@ export class VoiceChat {
         this.aiSource = undefined;
         this.aiSpeaking = false;
         this.aiSpokeAt = Date.now();
+        this.paintBots();
       };
       src.start();
       if (ctx.state !== 'running') {
@@ -865,6 +867,7 @@ export class VoiceChat {
         this.log('реплики ИИ: звук ждёт нажатия на экран');
         return;
       }
+      this.paintBots();
       // A stopped source may never report its end.
       await Promise.race([ended, new Promise(resolve => setTimeout(resolve, audio.duration * 1000 + 500))]);
     } catch (e) {

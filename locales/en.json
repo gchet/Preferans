@@ -712,7 +712,6 @@
   "web.ai.conversation": "Bot voice remarks",
   "web.ai.voice_text": "Show bot remarks as text",
   "web.ai.voice_help": "Voice instructions",
-  "web.ai.voice_help_hint": "Available when the system has no Russian or Ukrainian voice",
   "web.ai.voice_close": "Close",
   "web.ai.voice_restart": "After installing, close the game and start it again.",
   "web.ai.voice_windows1": "Open the page below and find the SAPI 5 section (the NVDA section does not fit).",

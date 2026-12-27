@@ -105,8 +105,6 @@ func (a *App) RPC(r Request) (any, error) {
 		return a.PollAIVoice(r.ID, r.After)
 	case "ai-remark":
 		return nil, a.SendAIRemark(r.WAV, r.Deaf)
-	case "system-voices":
-		return a.SystemVoices(), nil
 	case "voice-send":
 		return nil, a.SendVoice(r.Voice)
 	case "voice-poll":
