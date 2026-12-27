@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"preferans/internal/game"
 	"preferans/locales"
 )
 
@@ -38,40 +37,6 @@ func (a *App) promptLanguageLocked() string {
 // aiControlLocked: this node hosts the table and its bots can talk and listen.
 func (a *App) aiControlLocked() bool {
 	return a.saved.State != nil && a.aiVoiceAvailableLocked()
-}
-
-// hearingBotsLocked lists the bots whose microphone is on.
-func (a *App) hearingBotsLocked(s *game.State) []int {
-	var seats []int
-	for i, p := range s.Players {
-		if p.Bot && !a.ai.deaf[i] {
-			seats = append(seats, i)
-		}
-	}
-	return seats
-}
-
-// SetBotMic switches the microphone of one bot, or of all of them when seat is -1.
-func (a *App) SetBotMic(seat int, on bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.aiControlLocked() {
-		return aiError("listening-off")
-	}
-	s := a.saved.State
-	if seat < -1 || seat >= len(s.Players) || (seat >= 0 && !s.Players[seat].Bot) {
-		return aiError("invalid-seat")
-	}
-	if a.ai.deaf == nil {
-		a.ai.deaf = map[int]bool{}
-	}
-	for i, p := range s.Players {
-		if p.Bot && (seat < 0 || seat == i) {
-			a.ai.deaf[i] = !on
-		}
-	}
-	a.broadcastLocked()
-	return nil
 }
 
 // quotaPause is how long a model is left alone after it answered 429: asking again at once

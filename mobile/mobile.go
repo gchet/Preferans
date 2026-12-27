@@ -24,6 +24,24 @@ type SecretCipher interface {
 
 var secretCipher SecretCipher
 
+// SystemSpeech is implemented by the Android shell with TextToSpeech.
+type SystemSpeech interface {
+	HasVoice(language string) bool
+	Synthesize(text, language string, variant int) ([]byte, error)
+}
+
+var systemSpeech SystemSpeech
+
+func SetSystemSpeech(speech SystemSpeech) {
+	mu.Lock()
+	systemSpeech = speech
+	a := current
+	mu.Unlock()
+	if a != nil {
+		a.SetSystemSpeech(speech)
+	}
+}
+
 func SetSecretCipher(cipher SecretCipher) { mu.Lock(); defer mu.Unlock(); secretCipher = cipher }
 
 // SetTimeZone передаёт часовой пояс Android (TimeZone.getDefault): без него время в журнале шло бы по UTC.
@@ -101,6 +119,9 @@ func Start(dataDir string) (string, error) {
 	}
 	a := app.New(dataDir)
 	a.SetSecretCipher(secretCipher)
+	if systemSpeech != nil {
+		a.SetSystemSpeech(systemSpeech)
+	}
 	if err := a.SetLogFile(filepath.Join(dataDir, "preferans.log")); err != nil {
 		a.Close()
 		return "", locales.Errorf("go.mobile.mobile.text001", err)

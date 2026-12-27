@@ -62,7 +62,7 @@ interface Ledger {
 }
 interface View {
   aiReviewSeat?: number;
-  aiVoiceBots?: boolean; aiDeafBots?: number[];
+  aiVoiceBots?: boolean;
   debugBotSeat?: number;
   debugWaitingSeat?: number;
   botThinking?: {seat:number; startedAt:number};
@@ -311,9 +311,9 @@ function tableVoiceIcon(seat:number,own:boolean) {
   return voiceIcon(slot ?? seat,own);
 }
 // what the voice module needs about the talking bots
-function botTalk(s: {view?: View | null; aiControl?: boolean}) {
+function botTalk(s: {view?: View | null}) {
   const view = s.view;
-  return {control: !!s.aiControl, seat: view?.seat ?? 0, deaf: view?.aiDeafBots || [],
+  return {seat: view?.seat ?? 0,
     bots: view?.aiVoiceBots ? view.players.flatMap((p, i) => p.bot ? [i] : []) : []};
 }
 function ownBotIcons(v: View) {
@@ -1497,6 +1497,9 @@ async function autosaveSettings() {
             ...appearance,
             localOnly: d.has("local-only"),
             passPriceHint: d.has("pass-price-hint"),
+            showVoiceText: d.has("voice-text"),
+            botReplies: String(d.get("bot-replies") || "") as Appearance["botReplies"],
+            logHeard: d.has("log-heard"),
             poolDots: d.has("pool-dots"),
             shortPauseSec: shortPauseFrom(d),
             botBidRisk: bidRiskFrom(d),
@@ -1614,7 +1617,7 @@ function showPanel(kind: string, historyView?: View, botSeat?: number) {
     if(status.roomMode && !status.roomLocal){$('#settings-connection').insertAdjacentHTML('afterbegin',`<label>${t("web.main.text070")}<select name="default-room"><option value="">${t("web.main.text071")}</option></select></label>`);void roomUI.settings(appearance.defaultRoom || '');}
     $("#settings-game").insertAdjacentHTML("afterbegin", `<section class="conventions"><div class="variant-tabs" role="tablist" aria-label="${t("web.main.text068")}"><button id="tab-leningrad" role="tab" aria-selected="true" aria-controls="leningrad-settings">${t("web.main.text069")}</button>${[t("web.main.text067"),t("web.main.text066"),t("web.main.text065")].map(name => `<button role="tab" aria-selected="false" disabled title="${t("web.main.text063")}">${name}<small>${t("web.main.text064")}</small></button>`).join("")}</div><div id="leningrad-settings" role="tabpanel" aria-labelledby="tab-leningrad">${rulesForm(v ? v.rules || defaultRules : appearance.tableRules || defaultRules, v?.target || Number(document.querySelector<HTMLInputElement>('#create-form [name="target"]')?.value || appearance.poolTarget || 30), !v || (status.host && v.stage==='lobby'))}</div></section>`);
     $("#tab-leningrad").setAttribute("type", "button");
-        $("#settings-play").innerHTML = `<label class="check"><input type="checkbox" name="local-only" ${appearance.localOnly?'checked':''}>${t('web.local.setting')}</label><label class="check"><input type="checkbox" name="pass-price-hint" ${appearance.passPriceHint !== false ? "checked" : ""}>${t("web.pass_price.setting")}</label><label class="check"><input type="checkbox" name="pool-dots" ${appearance.poolDots !== false ? "checked" : ""}>${t("web.settings.pool_dots")}</label><div class="settings-inline"><span>${t("web.settings.short_pause")}</span><input name="short-pause" type="number" min="0" max="9" step="1" value="${shortPauseSeconds()}"></div><p class="muted">${t("web.settings.short_pause_help")}</p><div class="settings-inline"><span>${t("web.settings.bot_bid_risk")}</span><input name="bot-bid-risk" type="number" min="0" max="1" step="0.01" value="${appearance.botBidRisk ?? 0.05}"></div><p class="muted">${t("web.settings.bot_bid_risk_help")}</p>${window.PreferansAndroid ? `<label class="check"><input type="checkbox" name="voice-restore" ${voice.restoreAfterUnlock ? "checked" : ""}>${t("web.voice.restore_after_unlock")}</label>` : ""}`;
+        $("#settings-play").innerHTML = `<label class="check"><input type="checkbox" name="local-only" ${appearance.localOnly?'checked':''}>${t('web.local.setting')}</label><label class="check"><input type="checkbox" name="voice-text" ${appearance.showVoiceText ? "checked" : ""}>${t("web.ai.voice_text")}</label><label>${t("web.ai.replies")}<select name="bot-replies">${([["", "web.ai.replies_all"], ["addressed", "web.ai.replies_addressed"], ["rare", "web.ai.replies_rare"]] as const).map(([value, key]) => `<option value="${value}" ${(appearance.botReplies || "") === value ? "selected" : ""}>${t(key)}</option>`).join("")}</select></label><label class="check"><input type="checkbox" name="log-heard" ${appearance.logHeard ? "checked" : ""}>${t("web.ai.log_heard")}</label><label class="check"><input type="checkbox" name="pass-price-hint" ${appearance.passPriceHint !== false ? "checked" : ""}>${t("web.pass_price.setting")}</label><label class="check"><input type="checkbox" name="pool-dots" ${appearance.poolDots !== false ? "checked" : ""}>${t("web.settings.pool_dots")}</label><div class="settings-inline"><span>${t("web.settings.short_pause")}</span><input name="short-pause" type="number" min="0" max="9" step="1" value="${shortPauseSeconds()}"></div><p class="muted">${t("web.settings.short_pause_help")}</p><div class="settings-inline"><span>${t("web.settings.bot_bid_risk")}</span><input name="bot-bid-risk" type="number" min="0" max="1" step="0.01" value="${appearance.botBidRisk ?? 0.05}"></div><p class="muted">${t("web.settings.bot_bid_risk_help")}</p>${window.PreferansAndroid ? `<label class="check"><input type="checkbox" name="voice-restore" ${voice.restoreAfterUnlock ? "checked" : ""}>${t("web.voice.restore_after_unlock")}</label>` : ""}`;
     $("#settings-play").insertAdjacentHTML("beforeend",`<div class="debug-settings"><strong>${t("web.debug.setting")}:</strong><label class="check"><input type="checkbox" name="debug-auction" ${debugAuction() ? "checked" : ""}>${t("web.debug.auction")}</label><label class="check"><input type="checkbox" name="debug-play" ${debugPlay() ? "checked" : ""}>${t("web.debug.play")}</label></div>`);
     previewDeck();
     $("#panel-body").insertAdjacentHTML("beforeend", `<p class="about-line">${esc(t("web.about.line", {p0: appVersion}))}</p>`);
@@ -2232,6 +2235,9 @@ document.addEventListener("submit", (e) => {
           debugAuction: d.has("debug-auction"),
           debugPlay: d.has("debug-play"),
           passPriceHint: d.has("pass-price-hint"),
+          showVoiceText: d.has("voice-text"),
+          botReplies: String(d.get("bot-replies") || "") as Appearance["botReplies"],
+          logHeard: d.has("log-heard"),
           poolDots: d.has("pool-dots"),
           shortPauseSec: shortPauseFrom(d),
           botBidRisk: bidRiskFrom(d),
@@ -2356,7 +2362,7 @@ async function refreshState() {
     s.view?.debugBotSeat,
     s.view?.debugWaitingSeat,
     s.aiReview?.id,
-    s.view?.aiReviewSeat,    s.view?.aiVoiceBots, s.view?.aiDeafBots, s.aiControl,
+    s.view?.aiReviewSeat,    s.view?.aiVoiceBots, s.aiControl,
     s.current,
     s.paused,
     s.connected,

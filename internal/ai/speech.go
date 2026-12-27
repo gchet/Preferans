@@ -32,21 +32,55 @@ func NormalizeLine(value string) string {
 	return value
 }
 
+// Kinds of what the model heard.
+const (
+	HeardAddressed = "A" // said to the bots
+	HeardTalk      = "T" // table talk
+	HeardNoise     = "N" // a cough, a sigh, a laugh
+)
+
+// RemarkReply is what the model heard and what it would answer; Line is empty for SKIP.
+type RemarkReply struct {
+	Kind  string
+	Heard string
+	Line  string
+}
+
+// ParseRemark reads "kind|heard words|reply". A model that ignores the format
+// gives just the reply, which counts as table talk.
+func ParseRemark(text string) RemarkReply {
+	text = strings.Join(strings.Fields(text), " ")
+	r := RemarkReply{Kind: HeardTalk}
+	if parts := strings.SplitN(text, "|", 3); len(parts) == 3 {
+		switch kind := strings.ToUpper(strings.Trim(parts[0], " `*\"")); kind {
+		case HeardAddressed, HeardTalk, HeardNoise:
+			r.Kind, text = kind, parts[2]
+			heard := []rune(strings.TrimSpace(parts[1]))
+			r.Heard = string(heard[:min(len(heard), 160)])
+		}
+	}
+	r.Line = NormalizeLine(strings.Trim(text, " `"))
+	if strings.EqualFold(strings.TrimRight(r.Line, ".!…"), "SKIP") {
+		r.Line = ""
+	}
+	return r
+}
+
 // Remark asks the conversation model to hear a short player voice fragment and
 // react to it. It uses the native Gemini generateContent endpoint because the
 // OpenAI-compatible endpoint does not accept inline audio. Empty result means
 // the model chose not to react (SKIP / silence).
-func (c Client) Remark(ctx context.Context, m Model, key, system string, event any, wav []byte) (string, error) {
+func (c Client) Remark(ctx context.Context, m Model, key, system string, event any, wav []byte) (RemarkReply, error) {
 	if len(wav) < 44 || len(wav) > MaxRemarkAudioBytes || string(wav[0:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
-		return "", errors.New("invalid-audio")
+		return RemarkReply{}, errors.New("invalid-audio")
 	}
 	data, err := json.Marshal(event)
 	if err != nil {
-		return "", err
+		return RemarkReply{}, err
 	}
 	remarkURL, err := SpeechURL(m.URL, m.Model)
 	if err != nil {
-		return "", err
+		return RemarkReply{}, err
 	}
 	limit := m.MaxTokens
 	if limit <= 0 || limit > 300 {
@@ -67,25 +101,25 @@ func (c Client) Remark(ctx context.Context, m Model, key, system string, event a
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, remarkURL, bytes.NewReader(body))
 	if err != nil {
-		return "", errors.New("request-failed")
+		return RemarkReply{}, errors.New("request-failed")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", key)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return RemarkReply{}, ctx.Err()
 		}
-		return "", errors.New("network-error")
+		return RemarkReply{}, errors.New("network-error")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		detail, _ := readHTTPFailure(resp, key)
-		return "", httpCallError(resp.StatusCode, detail)
+		return RemarkReply{}, httpCallError(resp.StatusCode, detail)
 	}
 	data, err = io.ReadAll(io.LimitReader(resp.Body, 128*1024+1))
 	if err != nil || len(data) > 128*1024 {
-		return "", errors.New("invalid-response")
+		return RemarkReply{}, errors.New("invalid-response")
 	}
 	var result struct {
 		Candidates []struct {
@@ -99,7 +133,7 @@ func (c Client) Remark(ctx context.Context, m Model, key, system string, event a
 		} `json:"candidates"`
 	}
 	if json.Unmarshal(data, &result) != nil || len(result.Candidates) == 0 {
-		return "", errors.New("invalid-response")
+		return RemarkReply{}, errors.New("invalid-response")
 	}
 	var b strings.Builder
 	for _, part := range result.Candidates[0].Content.Parts {
@@ -107,11 +141,7 @@ func (c Client) Remark(ctx context.Context, m Model, key, system string, event a
 			b.WriteString(part.Text)
 		}
 	}
-	line := NormalizeLine(b.String())
-	if line == "" || strings.EqualFold(strings.TrimRight(line, ".!…"), "SKIP") {
-		return "", nil
-	}
-	return line, nil
+	return ParseRemark(b.String()), nil
 }
 
 // Line asks the model for a short public table remark. It uses the regular

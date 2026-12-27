@@ -22,8 +22,11 @@ type Appearance struct {
 	DebugPlay      *bool           `json:"debugPlay,omitempty"`
 	Debug          bool            `json:"debug"`
 	PassPriceHint  *bool           `json:"passPriceHint,omitempty"`
-	PoolDots       *bool           `json:"poolDots,omitempty"`   // пуля и гора нарастающим итогом через точку; пусто — включено
-	BotBidRisk     *float64        `json:"botBidRisk,omitempty"` // насколько агрессивно торгуются боты этого ведущего; пусто — 0.05
+	PoolDots       *bool           `json:"poolDots,omitempty"`      // пуля и гора нарастающим итогом через точку; пусто — включено
+	ShowVoiceText  bool            `json:"showVoiceText,omitempty"` // bot remarks also shown as text
+	BotReplies     string          `json:"botReplies,omitempty"`    // which phrases the bots answer: "", "addressed", "rare"
+	LogHeard       bool            `json:"logHeard,omitempty"`      // what the bots heard goes to the log
+	BotBidRisk     *float64        `json:"botBidRisk,omitempty"`    // насколько агрессивно торгуются боты этого ведущего; пусто — 0.05
 	PlayerCount    int             `json:"playerCount,omitempty"`
 	PoolTarget     int             `json:"poolTarget,omitempty"`
 	DefaultRoom    string          `json:"defaultRoom"`
@@ -38,11 +41,11 @@ type Appearance struct {
 	LogDisabled    bool            `json:"logDisabled"`
 	LogPath        string          `json:"logPath"`
 	UpdateURL      string          `json:"updateURL"`
-	NtfyServers    string          `json:"ntfyServers,omitempty"`  // адреса серверов ntfy через «;»; пусто — ntfy.sh
-	AutoUpdate     *bool           `json:"autoUpdate,omitempty"`   // проверять новую версию на GitHub при запуске; пусто — включено
+	NtfyServers    string          `json:"ntfyServers,omitempty"`   // адреса серверов ntfy через «;»; пусто — ntfy.sh
+	AutoUpdate     *bool           `json:"autoUpdate,omitempty"`    // проверять новую версию на GitHub при запуске; пусто — включено
 	ShortPauseSec  *int            `json:"shortPauseSec,omitempty"` // кнопка краткой паузы: секунд (0 — кнопки нет); пусто — 5
-	DeepSleep      *bool           `json:"deepSleep,omitempty"`    // Android: после долгого бездействия закрывать сетевой узел; пусто — включено
-	DealSaveMode   string          `json:"dealSaveMode,omitempty"` // all|manual|off; пусто — all
+	DeepSleep      *bool           `json:"deepSleep,omitempty"`     // Android: после долгого бездействия закрывать сетевой узел; пусто — включено
+	DealSaveMode   string          `json:"dealSaveMode,omitempty"`  // all|manual|off; пусто — all
 	DealAutoUpload bool            `json:"dealAutoUpload,omitempty"`
 	DealServiceURL string          `json:"dealServiceURL,omitempty"`
 	DealLimit      int             `json:"dealLimit,omitempty"` // 0 — по умолчанию 500

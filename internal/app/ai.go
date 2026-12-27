@@ -29,19 +29,24 @@ type AISettings struct {
 	TimeoutSeconds  int        `json:"timeoutSeconds"`
 }
 type aiState struct {
-	client       ai.Client
-	transfer     *aiTransfer
-	settings     AISettings
-	encrypted    map[string]string
-	review       *AIReview
-	pending      *aiRequest
-	convPending  *conversationRequest
-	convLastAt   time.Time
-	remarkLastAt time.Time
-	convCounter  int
-	voiceCache   []voiceCacheEntry
-	deaf         map[int]bool // seats of the bots whose microphone is switched off
-	quotaUntil   map[string]time.Time // models that answered 429 are left alone until then
+	client          ai.Client
+	transfer        *aiTransfer
+	settings        AISettings
+	encrypted       map[string]string
+	review          *AIReview
+	pending         *aiRequest
+	convPending     *conversationRequest
+	convLastAt      time.Time
+	remarkLastAt    time.Time
+	convCounter     int
+	voiceCache      []voiceCacheEntry
+	banterUsed      map[string][]string // phrase bank lines already said, by language/key
+	banterRecent    []string
+	said            []string // what was voiced lately, to refuse the model's repeats
+	lastSpeaker     *int     // seat of the bot heard last, for "who said that?"
+	banterLeadRound string
+	banterAlways    bool                 // tests: routine remarks are not left to chance
+	quotaUntil      map[string]time.Time // models that answered 429 are left alone until then
 }
 type aiRequest struct {
 	review   bool
@@ -406,11 +411,6 @@ func (a *App) viewWithAILocked(seat int) game.View {
 	v.HostAIEnabled = &enabled
 	if a.aiVoiceAvailableLocked() {
 		v.AIVoiceBots = true
-		for i, p := range v.Players {
-			if p.Bot && a.ai.deaf[i] {
-				v.AIDeafBots = append(v.AIDeafBots, i)
-			}
-		}
 	}
 	if seat == 0 {
 		v.DebugWaitingSeat = a.debugWaitingLocked()

@@ -39,6 +39,7 @@ func main() {
 		selfupdate.CleanupOld(executable) // файл прежней версии после обновления
 	}
 	a := app.New(*data)
+	setSystemSpeech(a)
 	appLanguage = a.Status().Appearance.Language
 	if appLanguage == "" {
 		appLanguage = "uk"

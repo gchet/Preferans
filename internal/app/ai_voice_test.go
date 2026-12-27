@@ -147,10 +147,10 @@ func TestAIRemarkHostAndGuest(t *testing.T) {
 	botName := host.saved.State.Players[2].Name
 	host.mu.Unlock()
 
-	if err = host.SendAIRemark([]byte("not wav")); err == nil {
+	if err = host.SendAIRemark([]byte("not wav"), nil); err == nil {
 		t.Fatal("invalid WAV accepted by host")
 	}
-	if err = guest.SendAIRemark(wav); err != nil {
+	if err = guest.SendAIRemark(wav, nil); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, func() bool {
@@ -183,7 +183,7 @@ func TestAIRemarkHostAndGuest(t *testing.T) {
 	}
 
 	// Повторная реплика сразу после ответа не должна запускать новый запрос.
-	if err = guest.SendAIRemark(wav); err != nil {
+	if err = guest.SendAIRemark(wav, nil); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(250 * time.Millisecond)
@@ -198,7 +198,7 @@ func TestAIRemarkHostAndGuest(t *testing.T) {
 	host.ai.convLastAt = time.Time{}
 	host.ai.remarkLastAt = time.Time{}
 	host.mu.Unlock()
-	if err = host.SendAIRemark(wav); err != nil {
+	if err = host.SendAIRemark(wav, nil); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, func() bool {
@@ -212,18 +212,11 @@ func TestAIRemarkHostAndGuest(t *testing.T) {
 	if !strings.Contains(hostEvent, `"player":"Host"`) {
 		t.Fatalf("host remark event missing player: %s", hostEvent)
 	}
-	// With the microphones of all bots off nobody listens, and every player's view says so.
-	if err = host.SetBotMic(-1, false); err != nil {
-		t.Fatal(err)
-	}
+	// A player who switched off the microphones of all bots is not heard by them.
 	host.mu.Lock()
 	host.ai.convLastAt, host.ai.remarkLastAt = time.Time{}, time.Time{}
-	deaf := host.viewWithAILocked(1).AIDeafBots
 	host.mu.Unlock()
-	if len(deaf) != 1 || deaf[0] != 2 { // the table has one bot, at seat 2
-		t.Fatalf("deaf bots in the guest's view: %v", deaf)
-	}
-	if err = host.SendAIRemark(wav); err != nil {
+	if err = host.SendAIRemark(wav, []int{2}); err != nil { // the table has one bot, at seat 2
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -233,14 +226,20 @@ func TestAIRemarkHostAndGuest(t *testing.T) {
 	if heard != 2 {
 		t.Fatalf("a remark reached the model with every microphone off: %d", heard)
 	}
-	if err = host.SetBotMic(2, true); err != nil {
+
+	// The same for a guest: the choice travels with the fragment to the host.
+	host.mu.Lock()
+	host.ai.convLastAt, host.ai.remarkLastAt = time.Time{}, time.Time{}
+	host.mu.Unlock()
+	if err = guest.SendAIRemark(wav, []int{2}); err != nil {
 		t.Fatal(err)
 	}
-	if err = host.SetBotMic(1, true); err == nil {
-		t.Fatal("a human seat was accepted as a bot")
-	}
-	if err = guest.SetBotMic(2, false); err == nil {
-		t.Fatal("a guest switched a bot's microphone")
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	heard = remarks
+	mu.Unlock()
+	if heard != 2 {
+		t.Fatalf("the guest switched the bot's microphone off, yet it heard: %d", heard)
 	}
 
 	// A speech model cannot be the talking model.
@@ -334,19 +333,41 @@ func TestAIVoiceConversationAndGuestDelivery(t *testing.T) {
 		s.Players[i].Ready = true
 	}
 	host.ai.client = ai.Client{HTTP: srv.Client()}
+	host.ai.banterAlways = true
 	revision := s.Revision
 	err = host.commandLocked(game.Command{ID: game.ID(), Seat: 0, Revision: revision, Action: "start"})
 	host.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A routine event is spoken from the phrase bank, without asking the model.
+	var banked AIVoicePoll
+	eventually(t, func() bool {
+		banked, _ = host.PollAIVoice("", 0)
+		return len(banked.Events) > 0
+	})
+	if chatCalls.Load() != 0 || banked.Events[0].Voice.Text == "" {
+		t.Fatalf("routine remark: chat=%d voice=%+v", chatCalls.Load(), banked.Events[0].Voice)
+	}
+	// A striking one (misere declared) goes to the model.
+	host.mu.Lock()
+	before := *host.saved.State
+	after := before
+	before.Contract = nil
+	after.Declarer, after.Contract = 2, &game.Contract{Misere: true, Suit: 4}
+	host.observeConversationLocked(&before, &after, "declare")
+	host.mu.Unlock()
+	eventually(t, func() bool {
+		p, _ := guest.PollAIVoice("", 0)
+		return len(p.Events) > 1
+	})
 	for name, a := range map[string]*App{"host": host, "guest": guest} {
 		var poll AIVoicePoll
 		eventually(t, func() bool {
 			poll, _ = a.PollAIVoice("", 0)
 			return len(poll.Events) > 0
 		})
-		ev := poll.Events[0]
+		ev := poll.Events[len(poll.Events)-1]
 		if ev.Voice.Seat != 2 || ev.Voice.Name == "" || ev.Voice.Text != "Смелая заявка, посмотрим!" {
 			t.Fatalf("%s: unexpected voice event %+v", name, ev)
 		}
@@ -366,7 +387,7 @@ func TestAIVoiceConversationAndGuestDelivery(t *testing.T) {
 		t.Fatal("conversation-only model was asked for a game action")
 	}
 	body, _ := eventBody.Load().(string)
-	if !strings.Contains(body, "deal-start") || strings.Contains(strings.ToLower(body), "hand") || strings.Contains(strings.ToLower(body), "cards") {
+	if !strings.Contains(body, "misere_self") || strings.Contains(strings.ToLower(body), "hand") || strings.Contains(strings.ToLower(body), "cards") {
 		t.Fatalf("conversation event leaked hidden data: %s", body)
 	}
 }
@@ -382,6 +403,7 @@ func TestAIVoiceFallbackWithoutKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.mu.Lock()
+	a.ai.banterAlways = true
 	s := a.saved.State
 	for i := range s.Players {
 		s.Players[i].Ready = true

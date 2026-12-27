@@ -160,7 +160,7 @@ func TestRemarkSendsAudioToGeminiAndSkipsThought(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line != "Ого, дело!" {
+	if line.Line != "Ого, дело!" {
 		t.Fatalf("unexpected remark %q", line)
 	}
 	if gotKey != "key" || !strings.HasSuffix(gotPath, "/v1beta/models/gemini-3.5-flash-lite:generateContent") {
@@ -177,7 +177,7 @@ func TestRemarkSkipAndValidation(t *testing.T) {
 	defer srv.Close()
 	m := Model{URL: srv.URL + "/v1beta/openai/chat/completions", Model: "gemini-3.5-flash-lite", MaxTokens: 100}
 	line, err := (Client{HTTP: srv.Client()}).Remark(context.Background(), m, "key", "system", map[string]string{"kind": "player-remark"}, wav)
-	if err != nil || line != "" {
+	if err != nil || line.Line != "" {
 		t.Fatalf("SKIP -> %q, %v", line, err)
 	}
 	if _, err := (Client{HTTP: srv.Client()}).Remark(context.Background(), m, "key", "system", nil, []byte("not wav")); err == nil {
@@ -202,5 +202,19 @@ func TestSpeechRejectsBadResponse(t *testing.T) {
 	}
 	if _, err := (Client{HTTP: srv.Client()}).Speech(context.Background(), m, "k", strings.Repeat("а", 301)); err == nil {
 		t.Fatal("long text accepted")
+	}
+}
+
+func TestParseRemark(t *testing.T) {
+	for text, want := range map[string]RemarkReply{
+		"A|Кто это сказал?|WHO":   {Kind: "A", Heard: "Кто это сказал?", Line: "WHO"},
+		"N|кашель|Будь здоров!":   {Kind: "N", Heard: "кашель", Line: "Будь здоров!"},
+		"T|телевизор|SKIP":        {Kind: "T", Heard: "телевизор"},
+		"SKIP.":                   {Kind: "T"},
+		"Просто реплика без типа": {Kind: "T", Line: "Просто реплика без типа"},
+	} {
+		if got := ParseRemark(text); got != want {
+			t.Errorf("%q: %+v", text, got)
+		}
 	}
 }

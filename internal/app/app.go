@@ -71,6 +71,7 @@ type App struct {
 	debugBotPermit      string
 	ai                  aiState
 	secretCipher        secrets.Cipher
+	speech              SystemSpeech // nil: only the cloud voice
 	rooms               roomState
 	roomControl         sync.Mutex
 	voiceQueue          []VoiceEvent
@@ -832,7 +833,7 @@ func (a *App) receiveHost(seat int, l *Link, b []byte) {
 	if p.Type == "ai-remark" && p.AIRemark != nil && l.Auth && seat < len(a.connected) && a.connected[seat] {
 		table := a.saved.State.ID
 		if p.AIRemark.Table == "" || p.AIRemark.Table == table {
-			a.observeRemarkAudioLocked(table, seat, p.AIRemark.WAV)
+			a.observeRemarkAudioLocked(table, seat, p.AIRemark.WAV, p.AIRemark.Deaf)
 		}
 	}
 	if l.Auth {

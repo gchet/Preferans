@@ -79,6 +79,7 @@ class MainActivity : Activity() {
             val zone = java.util.TimeZone.getDefault()
             Mobile.setTimeZone(zone.id, (zone.getOffset(System.currentTimeMillis()) / 1000).toLong())
             Mobile.setSecretCipher(ApiKeyCipher())
+            Mobile.setSystemSpeech(AndroidSpeech(applicationContext))
             val url = Mobile.start(filesDir.absolutePath)
             watchNetwork()
             val origin = Uri.parse(url)

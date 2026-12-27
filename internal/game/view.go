@@ -7,8 +7,7 @@ type SeatView struct {
 }
 type View struct {
 	HostAIEnabled    *bool        `json:"hostAIEnabled,omitempty"`
-	AIVoiceBots bool  `json:"aiVoiceBots,omitempty"`// the bots talk and listen
-	AIDeafBots  []int `json:"aiDeafBots,omitempty"`  // bots whose microphone is off
+	AIVoiceBots      bool         `json:"aiVoiceBots,omitempty"` // the bots talk and listen
 	AIReviewSeat     *int         `json:"aiReviewSeat,omitempty"`
 	DebugBotSeat     *int         `json:"debugBotSeat,omitempty"`
 	DebugWaitingSeat *int         `json:"debugWaitingSeat,omitempty"`

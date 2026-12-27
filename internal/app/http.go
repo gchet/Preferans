@@ -24,6 +24,7 @@ type Request struct {
 	After      uint64       `json:"after"`
 	Audio      AudioBatch   `json:"audio"`
 	WAV        []byte       `json:"wav,omitempty"`
+	Deaf       []int        `json:"deaf"`
 	On         bool         `json:"on,omitempty"`
 	Action     string       `json:"action"`
 	Players    int          `json:"players"`
@@ -100,12 +101,12 @@ func (a *App) RPC(r Request) (any, error) {
 		return nil, a.SendAudio(r.Audio)
 	case "audio-poll":
 		return a.PollAudio(r.After)
-	case "ai-bot-mic":
-		return nil, a.SetBotMic(r.Seat, r.On)
 	case "ai-voice-poll":
 		return a.PollAIVoice(r.ID, r.After)
 	case "ai-remark":
-		return nil, a.SendAIRemark(r.WAV)
+		return nil, a.SendAIRemark(r.WAV, r.Deaf)
+	case "system-voices":
+		return a.SystemVoices(), nil
 	case "voice-send":
 		return nil, a.SendVoice(r.Voice)
 	case "voice-poll":

@@ -3438,6 +3438,8 @@ test('voice boost setting is saved on this device and restored after reload', as
 });
 
 test('voice restore setting exists only in the Android app and is saved on this device', async ({page}) => {
+  // The pretended old Android version is offered the real latest release; refuse it.
+  await page.addLocatorHandler(page.getByText('Есть новая версия'), async () => { await page.getByRole('button',{name:'Нет',exact:true}).click(); });
   await page.addInitScript(() => { (window as unknown as {PreferansAndroid: object}).PreferansAndroid = {getVersionName: () => '2.0.17'}; });
   await page.goto(url);
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
@@ -3482,3 +3484,50 @@ test('android foreground service starts when more than one player has gathered i
   members=[members[0],{id:'f',name:'Лена',slot:1,online:false}];
   await expect.poll(last,{timeout:15000}).toBe(false);
 });
+
+test('every player switches the bot microphones and speakers for themselves', async ({page}) => {
+  await page.goto(url);
+  await page.getByLabel('Боты для отладки').check();
+  await clickIdle(page, page.getByRole('button', {name:'Создать стол →'}));
+  await expect(page.locator('.center.lobby')).toBeVisible();
+  const sent: string[] = [];
+  await page.route('**/api', async route => {
+    const action = route.request().postDataJSON().action;
+    sent.push(action);
+    const response = await route.fetch(), body = await response.json();
+    // A guest: not the host of the table, yet the bots talk.
+    if (action === 'status') { body.data.aiControl = false; Object.assign(body.data.view, {aiVoiceBots:true, revision:body.data.view.revision + 500}); }
+    await route.fulfill({response, json:body});
+  });
+  for (const kind of ['mic', 'speaker']) {
+    const button = (which: string) => page.locator(`#app [data-bot-${kind}="${which}"]`).first();
+    await expect(button('1')).toBeEnabled();
+    await expect(button('all')).toHaveAttribute('aria-pressed','true');
+    await button('1').click();
+    await expect(button('1')).toHaveAttribute('aria-pressed','false');
+    await expect(button('2')).toHaveAttribute('aria-pressed','true');
+    await button('all').click();
+    for (const which of ['1','2','all']) await expect(button(which)).toHaveAttribute('aria-pressed','false');
+    await button('all').click();
+    for (const which of ['1','2','all']) await expect(button(which)).toHaveAttribute('aria-pressed','true');
+  }
+  expect(sent).not.toContain('ai-bot-mic');
+});
+
+for (const [name, voices, offered] of [['lacks a Ukrainian voice', {os:'windows', ru:true, uk:false}, true], ['has both voices', {os:'windows', ru:true, uk:true}, false]] as const) {
+  test(`voice instructions when the system ${name}`, async ({page}) => {
+    await page.route('**/api', async route => {
+      if (route.request().postDataJSON().action === 'system-voices') return route.fulfill({json:{data:voices}});
+      await route.continue();
+    });
+    await page.goto(url);
+    await page.getByRole('button',{name:'Настройки',exact:true}).click();
+    await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+    const button = page.getByRole('button',{name:'Инструкция для голосов'});
+    if (!offered) { await expect(button).toBeDisabled(); return; }
+    await button.click();
+    await expect(page.locator('dialog.voice-help')).toContainText('SAPI 5');
+    await page.locator('dialog.voice-help button').click();
+    await expect(page.locator('dialog.voice-help')).toHaveCount(0);
+  });
+}

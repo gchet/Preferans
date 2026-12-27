@@ -7,7 +7,7 @@ const SPEECH_OFF = 0.008;
 const PRE_SECONDS = 0.4;
 const SILENCE_SECONDS = 0.7;
 const MAX_SECONDS = 8;
-const MIN_SECONDS = 0.35;
+const MIN_VOICED_SECONDS = 0.3; // loud blocks only: a click or a cough is shorter
 
 function wavHeader(dataLen: number): Uint8Array {
   const h = new Uint8Array(44);
@@ -65,6 +65,7 @@ export class RemarkCapture {
   private active = false;
   private onset = 0;
   private silence = 0;
+  private voiced = 0;
 
   constructor(
     private ctx: AudioContext,
@@ -101,7 +102,7 @@ export class RemarkCapture {
   private reset() {
     this.pre = []; this.preSamples = 0;
     this.frames = []; this.frameSamples = 0;
-    this.active = false; this.onset = 0; this.silence = 0;
+    this.active = false; this.onset = 0; this.silence = 0; this.voiced = 0;
   }
 
   private process(input: Float32Array) {
@@ -122,6 +123,7 @@ export class RemarkCapture {
         this.active = true;
         this.frames = this.pre.slice();
         this.frameSamples = this.preSamples;
+        this.voiced = chunk.length * this.onset;
         this.pre = []; this.preSamples = 0;
         this.silence = 0; this.onset = 0;
       }
@@ -130,14 +132,16 @@ export class RemarkCapture {
     this.frames.push(chunk);
     this.frameSamples += chunk.length;
     if (rms < SPEECH_OFF) this.silence += chunk.length; else this.silence = 0;
+    if (rms >= SPEECH_ON) this.voiced += chunk.length;
     if (this.silence >= sr * SILENCE_SECONDS || this.frameSamples >= sr * MAX_SECONDS) this.finish(sr);
   }
 
   private finish(sr: number) {
     const frames = this.frames;
     const total = this.frameSamples;
+    const voiced = this.voiced;
     this.reset();
-    if (total < sr * MIN_SECONDS) return;
+    if (voiced < sr * MIN_VOICED_SECONDS) return;
     const samples = new Float32Array(total);
     let offset = 0;
     for (const frame of frames) { samples.set(frame, offset); offset += frame.length; }

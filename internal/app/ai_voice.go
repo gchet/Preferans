@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
+	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +42,7 @@ type AIVoicePoll struct {
 type AIRemark struct {
 	Table string `json:"table,omitempty"`
 	WAV   []byte `json:"wav,omitempty"`
+	Deaf  []int  `json:"deaf,omitempty"` // bots whose microphone this player switched off
 }
 
 // ConversationEvent contains only public table information. Hands, discards
@@ -60,6 +64,12 @@ type ConversationEvent struct {
 	Players  []string `json:"players,omitempty"`
 	Speaker  string   `json:"speaker,omitempty"`
 	Player   string   `json:"player,omitempty"`
+	// Subject is the player a table situation is about.
+	Subject   string   `json:"subject,omitempty"`
+	Tricks    int      `json:"tricks,omitempty"`
+	Short     int      `json:"short,omitempty"`
+	Intensity int      `json:"intensity,omitempty"`
+	Recent    []string `json:"recent,omitempty"`
 }
 
 type conversationRequest struct {
@@ -71,6 +81,10 @@ type conversationRequest struct {
 	audio    []byte
 	started  time.Time
 	cancel   context.CancelFunc
+	banked   string // ready line from the phrase bank
+	live     bool   // ask the model, keep banked as the reserve
+	system   bool   // the system has a voice for the language
+	deaf     []int  // bots that do not hear the player who spoke
 }
 
 type voiceCacheEntry struct {
@@ -81,7 +95,7 @@ type voiceCacheEntry struct {
 const (
 	maxAIVoiceWav        = ai.MaxSpeechBytes + 64
 	maxAIVoiceQueue      = 32
-	voiceCacheLimit      = 24
+	voiceCacheLimit      = 64
 	conversationCooldown = 8 * time.Second
 	remarkCooldown       = 5 * time.Second
 	remarkMinGap         = 1500 * time.Millisecond
@@ -311,7 +325,7 @@ func (a *App) conversationKeyLocked(m ai.Model) string {
 
 // SendAIRemark accepts a player voice fragment from the UI. On the host it
 // starts a reaction locally; a guest forwards the fragment to the host.
-func (a *App) SendAIRemark(wav []byte) error {
+func (a *App) SendAIRemark(wav []byte, deaf []int) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.rooms.config.Current == localRoomID {
@@ -321,7 +335,7 @@ func (a *App) SendAIRemark(wav []byte) error {
 		return locales.Errorf("go.internal.app.voice.text004")
 	}
 	if a.saved.State != nil {
-		a.observeRemarkAudioLocked(a.saved.State.ID, 0, wav)
+		a.observeRemarkAudioLocked(a.saved.State.ID, 0, wav, deaf)
 		return nil
 	}
 	l := a.peers[0]
@@ -338,12 +352,12 @@ func (a *App) SendAIRemark(wav []byte) error {
 	if l.limited() {
 		return nil
 	}
-	return l.send(Packet{Type: "ai-remark", AIRemark: &AIRemark{Table: table, WAV: append([]byte(nil), wav...)}})
+	return l.send(Packet{Type: "ai-remark", AIRemark: &AIRemark{Table: table, WAV: append([]byte(nil), wav...), Deaf: append([]int(nil), deaf...)}})
 }
 
 // observeRemarkAudioLocked reacts to a human voice remark from the table and
 // passes only the audio fragment and public state to the conversation model.
-func (a *App) observeRemarkAudioLocked(table string, seat int, wav []byte) {
+func (a *App) observeRemarkAudioLocked(table string, seat int, wav []byte, deaf []int) {
 	if a.rooms.config.Current == localRoomID {
 		return
 	}
@@ -357,7 +371,8 @@ func (a *App) observeRemarkAudioLocked(table string, seat int, wav []byte) {
 	if seat < 0 || seat >= len(s.Players) || s.Players[seat].Bot {
 		return
 	}
-	if a.ai.convPending != nil {
+	// An address to the bot goes before a comment on the table, but not before another address.
+	if a.ai.convPending != nil && len(a.ai.convPending.audio) > 0 {
 		return
 	}
 	now := time.Now()
@@ -367,7 +382,7 @@ func (a *App) observeRemarkAudioLocked(table string, seat int, wav []byte) {
 	if !a.ai.convLastAt.IsZero() && now.Sub(a.ai.convLastAt) < remarkMinGap {
 		return
 	}
-	speakerSeat := a.remarkSpeakerLocked(s)
+	speakerSeat := a.remarkSpeakerLocked(s, deaf)
 	if speakerSeat < 0 {
 		return
 	}
@@ -403,26 +418,36 @@ func (a *App) observeRemarkAudioLocked(table string, seat int, wav []byte) {
 		ev.Misere = s.Contract.Misere
 	}
 	a.ai.remarkLastAt = now
+	a.logLocked("%s", locales.Format("go.ai.voice-heard", names[seat], wavSeconds(wav), names[speakerSeat]))
 	a.ai.convLastAt = now
 	a.ai.convCounter++
-	fallbackIndex := a.ai.convCounter
 	timeout := time.Duration(a.ai.settings.TimeoutSeconds) * time.Second
+	language, system := a.voiceLanguageLocked()
 	req := &conversationRequest{
-		table: s.ID, seat: speakerSeat, language: a.talkLanguageLocked(),
+		table: s.ID, seat: speakerSeat, language: language, system: system,
 		timeout: timeout, event: ev, audio: append([]byte(nil), wav...), started: now,
+		deaf: append([]int(nil), deaf...),
+	}
+	req.event.Recent = append([]string(nil), a.ai.banterRecent...)
+	a.startConversationLocked(req, model, key)
+}
+
+func (a *App) startConversationLocked(req *conversationRequest, model ai.Model, key string) {
+	if a.ai.convPending != nil {
+		a.ai.convPending.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	req.cancel = cancel
 	a.ai.convPending = req
 	client := a.ai.client
-	go a.speakConversation(ctx, req, model, key, client, fallbackIndex)
+	go a.speakConversation(ctx, req, model, key, client)
 }
 
-func (a *App) remarkSpeakerLocked(s *game.State) int {
+// remarkSpeakerLocked picks a bot that hears this player.
+func (a *App) remarkSpeakerLocked(s *game.State, deaf []int) int {
 	var preferred, bots []int
-	for _, i := range a.hearingBotsLocked(s) {
-		p := s.Players[i]
-		if !p.Bot {
+	for i, p := range s.Players {
+		if !p.Bot || slices.Contains(deaf, i) {
 			continue
 		}
 		bots = append(bots, i)
@@ -452,78 +477,91 @@ func (a *App) observeConversationLocked(prev, next *game.State, action string) {
 	if action == "teeth" || action == "pause" || action == "resume-play" || action == "short-pause" {
 		return
 	}
-	if a.ai.convPending != nil || (!a.ai.convLastAt.IsZero() && time.Since(a.ai.convLastAt) < conversationCooldown) {
+	b, ok := detectBanter(prev, next, action)
+	if !ok {
 		return
+	}
+	lead := strings.HasPrefix(b.Kind, "lead_")
+	round := fmt.Sprintf("%s/%d", next.ID, next.Round)
+	// A striking event replaces a routine comment in work, never an address to the bot.
+	if pending := a.ai.convPending; pending != nil && (len(pending.audio) > 0 || !b.Big) {
+		return
+	}
+	if !b.Big {
+		if !a.ai.convLastAt.IsZero() && time.Since(a.ai.convLastAt) < conversationCooldown {
+			return
+		}
+		if lead && a.ai.banterLeadRound == round {
+			return
+		}
+		if !a.ai.banterAlways && rand.Float64() >= b.Chance {
+			return
+		}
 	}
 	names := make([]string, len(next.Players))
 	for i, p := range next.Players {
 		names[i] = p.Name
 	}
-	ev := ConversationEvent{Stage: next.Stage, Round: next.Round, Players: names}
-	if next.Dealer >= 0 && next.Dealer < len(names) {
-		ev.Dealer = names[next.Dealer]
+	subjectSeat := -1
+	if b.Subject >= 0 && b.Subject < len(names) {
+		subjectSeat = b.Subject
 	}
-	preferredSeat := -1
-	switch {
-	case (next.Stage == "round" || next.Stage == "finished") && prev.Stage != "round" && prev.Stage != "finished":
-		ev.Kind = "deal-end"
-		if next.Stage == "finished" {
-			ev.Kind = "party-end"
-			ev.Results = next.ResultNumerators()
-		}
-		if next.Declarer >= 0 && next.Declarer < len(names) {
-			ev.Declarer = names[next.Declarer]
-			preferredSeat = next.Declarer
-		}
-		if n := len(next.History); n > 0 {
-			ledger := next.History[n-1]
-			ev.Label = ledger.Label
-			ev.DealPool = append([]int{}, ledger.Pool...)
-			ev.DealMtn = append([]int{}, ledger.Mountain...)
-		}
-		ev.Taken = append([]int{}, next.Taken...)
-		ev.AllPass = next.AllPass
-		if next.Contract != nil {
-			ev.Contract = next.Contract.String()
-			ev.Misere = next.Contract.Misere
-		}
-	case next.Stage == "auction" && prev.Stage != "auction":
-		ev.Kind = "deal-start"
-	case next.AllPass && !prev.AllPass:
-		ev.Kind = "all-pass"
-	case prev.Contract == nil && next.Contract != nil:
-		ev.Kind = "contract"
-		ev.Contract = next.Contract.String()
-		ev.Misere = next.Contract.Misere
-		ev.AllPass = next.AllPass
-		if next.Declarer >= 0 && next.Declarer < len(names) {
-			ev.Declarer = names[next.Declarer]
-			preferredSeat = next.Declarer
-		}
-	default:
-		return
-	}
-	seat := a.conversationSpeakerLocked(next, preferredSeat)
+	seat := a.conversationSpeakerLocked(next, subjectSeat)
 	if seat < 0 {
 		return
 	}
-	ev.Speaker = names[seat]
 	model, ok := a.conversationModelForLocked(seat)
 	if !ok {
 		return
 	}
-	// Read the key before leaving the lock; it never goes into events or logs.
-	key := a.conversationKeyLocked(model)
+	language, system := a.voiceLanguageLocked()
+	bankKey := b.Kind
+	if b.Personal {
+		if seat == b.Subject {
+			bankKey += "_self"
+		} else {
+			bankKey += "_other"
+		}
+	}
+	subject := ""
+	if subjectSeat >= 0 {
+		subject = names[subjectSeat]
+	}
+	line := a.banterLineLocked(language, bankKey, subject, b.Amount)
+	if line == "" {
+		return
+	}
+	ev := ConversationEvent{Kind: bankKey, Stage: next.Stage, Round: next.Round, Players: names, Speaker: names[seat], Subject: subject, Intensity: b.Intensity, Recent: append([]string(nil), a.ai.banterRecent...), AllPass: next.AllPass}
+	if next.Dealer >= 0 && next.Dealer < len(names) {
+		ev.Dealer = names[next.Dealer]
+	}
+	if next.Declarer >= 0 && next.Declarer < len(names) {
+		ev.Declarer = names[next.Declarer]
+	}
+	if next.Contract != nil {
+		ev.Contract = next.Contract.String()
+		ev.Misere = next.Contract.Misere
+	}
+	if strings.HasPrefix(b.Kind, "set") {
+		ev.Short = b.Amount
+	} else {
+		ev.Tricks = b.Amount
+	}
+	if b.Kind == "party_end" {
+		ev.Results = next.ResultNumerators()
+	}
+	if b.Big {
+		ev.Taken = append([]int{}, next.Taken...)
+	}
+	if lead {
+		a.ai.banterLeadRound = round
+	}
 	a.ai.convLastAt = time.Now()
-	timeout := time.Duration(a.ai.settings.TimeoutSeconds) * time.Second
-	req := &conversationRequest{table: next.ID, seat: seat, language: a.talkLanguageLocked(), timeout: timeout, event: ev, started: time.Now()}
-	ctx, cancel := context.WithCancel(context.Background())
-	req.cancel = cancel
-	a.ai.convPending = req
-	fallbackIndex := a.ai.convCounter
 	a.ai.convCounter++
-	client := a.ai.client
-	go a.speakConversation(ctx, req, model, key, client, fallbackIndex)
+	timeout := time.Duration(a.ai.settings.TimeoutSeconds) * time.Second
+	req := &conversationRequest{table: next.ID, seat: seat, language: language, timeout: timeout, event: ev, started: time.Now(), banked: line, live: b.Big, system: system}
+	// Read the key before leaving the lock; it never goes into events or logs.
+	a.startConversationLocked(req, model, a.conversationKeyLocked(model))
 }
 
 func (a *App) conversationSpeakerLocked(s *game.State, preferred int) int {
@@ -561,7 +599,7 @@ func (a *App) conversationCanceled(req *conversationRequest) bool {
 	return a.ai.convPending != req
 }
 
-func (a *App) speakConversation(parent context.Context, req *conversationRequest, m ai.Model, key string, client ai.Client, fallbackIndex int) {
+func (a *App) speakConversation(parent context.Context, req *conversationRequest, m ai.Model, key string, client ai.Client) {
 	defer req.cancel()
 	timeout := req.timeout
 	if timeout <= 0 {
@@ -571,18 +609,34 @@ func (a *App) speakConversation(parent context.Context, req *conversationRequest
 	text := ""
 	var lineErr error
 	skipped := false // the model heard the phrase and chose not to answer
-	if key != "" && !a.modelPaused(m.Model) {
+	if key != "" && (isRemark || req.live) && !a.modelPaused(m.Model) {
 		lineCtx, cancel := context.WithTimeout(parent, timeout)
 		var line string
 		var err error
+		var heard ai.RemarkReply
 		if isRemark {
-			line, err = client.Remark(lineCtx, m, key, config.AIRemarkPrompt(req.language), req.event, req.audio)
+			heard, err = client.Remark(lineCtx, m, key, config.AIRemarkPrompt(req.language), req.event, req.audio)
+			line = heard.Line
 		} else {
 			line, err = client.Line(lineCtx, m, key, config.AIConversationPrompt(req.language), req.event)
 		}
 		cancel()
 		a.noteQuota(m.Model, err)
 		if err == nil {
+			if line == "SKIP" {
+				line = ""
+			}
+			if isRemark {
+				a.mu.Lock()
+				line = a.judgeRemarkLocked(req, heard)
+				a.mu.Unlock()
+			} else if line != "" {
+				a.mu.Lock()
+				if a.repeatedLocked(line) {
+					line = "" // the bank line is used instead
+				}
+				a.mu.Unlock()
+			}
 			text = line
 			skipped = isRemark && line == ""
 		} else {
@@ -590,12 +644,33 @@ func (a *App) speakConversation(parent context.Context, req *conversationRequest
 		}
 	}
 	if text == "" && !isRemark {
-		text = fallbackConversationLine(req.event, req.language, fallbackIndex)
+		text = req.banked
+	}
+	if isRemark && asksWho(text) {
+		a.mu.Lock()
+		text = a.introduceLocked(req)
+		a.mu.Unlock()
 	}
 	cacheKey := speechCacheKey(m, req.language, text)
 	var wav []byte
 	var speechErr error
-	if text != "" && key != "" && m.TTSModel != "" && !a.conversationCanceled(req) {
+	source := "none"
+	// The system voice comes first: it is free. The cloud voice covers its absence and failures.
+	var systemErr error
+	if text != "" && req.system && !a.conversationCanceled(req) {
+		a.mu.Lock()
+		speech := a.speech
+		a.mu.Unlock()
+		if speech != nil {
+			clip, err := speech.Synthesize(text, req.language, req.seat)
+			if err == nil && len(clip) >= 44 && len(clip) <= maxAIVoiceWav {
+				wav, source = clip, "system"
+			} else if err != nil {
+				systemErr = err
+			}
+		}
+	}
+	if wav == nil && text != "" && key != "" && m.TTSModel != "" && !a.conversationCanceled(req) {
 		a.mu.Lock()
 		if a.ai.convPending != req {
 			a.mu.Unlock()
@@ -603,7 +678,7 @@ func (a *App) speakConversation(parent context.Context, req *conversationRequest
 		}
 		for _, entry := range a.ai.voiceCache {
 			if entry.Key == cacheKey {
-				wav = append([]byte{}, entry.WAV...)
+				wav, source = append([]byte{}, entry.WAV...), "cache"
 				break
 			}
 		}
@@ -621,7 +696,7 @@ func (a *App) speakConversation(parent context.Context, req *conversationRequest
 			cancel()
 			a.noteQuota(m.TTSModel, err)
 			if err == nil && len(clip) >= 44 {
-				wav = clip
+				wav, source = clip, "cloud"
 				a.mu.Lock()
 				if a.ai.convPending == req {
 					a.storeVoiceCacheLocked(cacheKey, clip)
@@ -638,6 +713,9 @@ func (a *App) speakConversation(parent context.Context, req *conversationRequest
 		return
 	}
 	a.ai.convPending = nil
+	if systemErr != nil {
+		a.logLocked("%s", locales.Format("go.ai.voice-system-failed", req.event.Kind, systemErr))
+	}
 	if lineErr != nil && isRemark {
 		a.logLocked("%s", locales.Format("go.ai.voice-remark-failed", req.event.Player, lineErr))
 	}
@@ -650,89 +728,15 @@ func (a *App) speakConversation(parent context.Context, req *conversationRequest
 		}
 		return
 	}
+	a.rememberBanterLocked(text)
 	a.queueAIVoiceLocked(AIVoice{Table: req.table, Seat: req.seat, Name: req.event.Speaker, Text: text, WAV: wav})
-	a.logLocked("%s", locales.Format("go.ai.voice", req.event.Speaker, req.event.Kind))
+	seat := req.seat
+	a.ai.lastSpeaker = &seat
+	a.logLocked("%s", locales.Format("go.ai.voice", req.event.Speaker, req.event.Kind, source, text))
 	if lineErr != nil && !isRemark {
 		a.logLocked("%s", locales.Format("go.ai.voice-line-failed", req.event.Kind, lineErr))
 	}
 	if speechErr != nil {
 		a.logLocked("%s", locales.Format("go.ai.voice-speech-failed", req.event.Kind, speechErr))
 	}
-}
-
-var fallbackProverbsRU = []string{
-	"Не везёт в картах — повезёт в пуле.",
-	"Семь раз отмерь, один раз отрежь.",
-	"Тише едешь — дальше будешь.",
-	"Карты легли — пуля покажет.",
-	"Не спеши с заявкой — спеши с расчётом.",
-	"Утро вечера мудренее, а пуля — горы мудрёнее.",
-	"Хвалился контрактом — держи ответ.",
-	"В преферансе главное не карты, а нервы.",
-}
-
-var fallbackByKindRU = map[string][]string{
-	"deal-start": {"Новая раздача — новая надежда.", "Карты сданы, базар открыт — не зевай."},
-	"contract":   {"Заявка сказана — держи слово.", "Смелость города берёт, но контракт любит расчёт."},
-	"all-pass":   {"Распасы — школа терпения.", "Пас — тоже ход, если вовремя."},
-	"deal-end":   {"Карты легли — пуля покажет.", "Сыграно — не переиграно, а гора всё помнит."},
-	"party-end":  {"Партия сыграна — честь по чести.", "Вот и пуля полна — пора считать висты."},
-}
-
-var fallbackProverbsEN = []string{
-	"Unlucky in cards, lucky in love.",
-	"Measure twice, cut once.",
-	"Slow and steady wins the race.",
-	"The cards are down, the score will tell.",
-	"Never rush a bid, always count first.",
-	"Pride goes before a fall, especially at ten no trumps.",
-	"Bold to bid, wise to make.",
-	"Preferans is less about cards and more about nerves.",
-}
-
-var fallbackByKindEN = map[string][]string{
-	"deal-start": {"A new deal, a new hope.", "Cards are dealt, the auction is open."},
-	"contract":   {"A bid is a promise — keep it.", "Courage wins towns, but contracts need counting."},
-	"all-pass":   {"All-pass teaches patience.", "A pass is a move too, when timed well."},
-	"deal-end":   {"Cards are down, the score will tell.", "What is played is played, and the mountain remembers."},
-	"party-end":  {"The game is over — well played.", "The pool is full; time to count the whists."},
-}
-
-var fallbackProverbsUK = []string{
-	"Не щастить у картах — пощастить у пулі.",
-	"Сім разів відміряй, один раз відріж.",
-	"Тихіше їдеш — далі будеш.",
-	"Карти лягли — пуля покаже.",
-	"Не поспішай із заявкою — поспішай із рахунком.",
-	"Ранок мудріший за вечір.",
-	"Назвав контракт — тримай відповідь.",
-	"У преферансі головне не карти, а нерви.",
-}
-
-var fallbackByKindUK = map[string][]string{
-	"deal-start": {"Нова роздача — нова надія.", "Карти здано, торгівлю відкрито — не лови ґав."},
-	"contract":   {"Заявку сказано — тримай слово.", "Сміливість міста бере, але контракт любить розрахунок."},
-	"all-pass":   {"Розпаси — школа терпіння.", "Пас — теж хід, якщо вчасно."},
-	"deal-end":   {"Карти лягли — пуля покаже.", "Зіграного не переграєш, а гора все пам’ятає."},
-	"party-end":  {"Партію зіграно — все по честі.", "От і пуля повна — час рахувати вісти."},
-}
-
-func fallbackConversationLine(ev ConversationEvent, language string, index int) string {
-	proverbs := fallbackProverbsRU
-	byKind := fallbackByKindRU
-	if language == "en" {
-		proverbs = fallbackProverbsEN
-		byKind = fallbackByKindEN
-	}
-	if language == "uk" {
-		proverbs = fallbackProverbsUK
-		byKind = fallbackByKindUK
-	}
-	if list := byKind[ev.Kind]; len(list) > 0 && index%2 == 0 {
-		return list[(index/2)%len(list)]
-	}
-	if index < 0 {
-		index = -index
-	}
-	return proverbs[index%len(proverbs)]
 }

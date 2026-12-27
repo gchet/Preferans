@@ -1898,3 +1898,7 @@ body.at-table .table-heading .pass-reminder { display: block; margin: -1px 0 -13
 /* Предложение взяток: список раскрыт, строки крупные, чтобы не промахнуться пальцем. */
 #claim-tricks { width: 100%; max-height: min(60dvh, 380px); overflow-y: auto; }
 #claim-tricks option { padding: 8px 10px; }
+
+.voice-help { max-height: 85vh; overflow-y: auto; }
+.voice-help li { margin-bottom: .5em; text-align: left; }
+.voice-help a { overflow-wrap: anywhere; user-select: text; }

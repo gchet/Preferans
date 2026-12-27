@@ -1,4 +1,5 @@
 import {t} from './i18n';
+import {appearance} from './appearance';
 import {RelayAudio, relaySupported, makeLimiter} from './voice-relay';
 import {RemarkCapture, bytesToBase64} from './voice-remark';
 type RPC = <T = unknown>(action: string, params?: Record<string, unknown>) => Promise<T>;
@@ -29,7 +30,7 @@ const fmtCount = (c: Record<string, number>) => Object.entries(c).map(([k, v]) =
 const micSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/><path class="mic-slash" d="M3 3l18 18"/></svg>';
 const speakerSVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="speaker-waves" d="M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/><path class="speaker-slash" d="m16 9 6 6m0-6-6 6"/></svg>`;
 
-export interface BotTalk {control: boolean; seat: number; deaf: number[]; bots: number[]}
+export interface BotTalk {seat: number; bots: number[]}
 
 // The microphone and speaker of one bot, as the players have them.
 export function botVoiceIcons(seat: number): string {
@@ -88,8 +89,11 @@ export class VoiceChat {
   private aiBusy = false;
   private aiPlay: Promise<void> = Promise.resolve();
   private aiTimer: ReturnType<typeof setInterval>;
-  private botTalk: BotTalk = {control: false, seat: 0, deaf: [], bots: []};
+  private botTalk: BotTalk = {seat: 0, bots: []};
   private mutedBots = new Set<number>();
+  // Bots that must not hear this player; every player has their own set.
+  private deafBots = new Set<number>();
+  private aiSeat = -1;
   private aiLogAt = 0;
   private aiSpeaking = false;
   private aiSpokeAt = 0;
@@ -249,10 +253,10 @@ export class VoiceChat {
       const botMic=(e.target as Element).closest<HTMLButtonElement>('[data-bot-mic]');
       if(botMic){
         const which=botMic.dataset.botMic!;
-        const seat=which==='all'?-1:Number(which);
-        const on=seat<0?this.botTalk.deaf.length>0:this.botTalk.deaf.includes(seat);
-        void this.rpc('ai-bot-mic',{seat,on}).catch(()=>{});
-        return;
+        const seats=which==='all'?this.botTalk.bots:[Number(which)];
+        const off=seats.some(s=>!this.deafBots.has(s));
+        for(const s of seats){if(off)this.deafBots.add(s);else this.deafBots.delete(s);}
+        this.syncRemarkCapture();this.paint();return;
       }
       const botSpeaker=(e.target as Element).closest<HTMLButtonElement>('[data-bot-speaker]');
       if(botSpeaker){
@@ -418,7 +422,7 @@ export class VoiceChat {
     } finally { this.relayRunning = false; }
   }
   sync(status: {view: Room | null; connected: boolean[]; aiVoice?: boolean; tableId?: string; botTalk?: BotTalk}) {
-    this.botTalk = status.botTalk || {control: false, seat: 0, deaf: [], bots: []};
+    this.botTalk = status.botTalk || {seat: 0, bots: []};
     const room = status.view;
     const table = status.tableId || room?.id || '';
     const aiEnabled = !!status.aiVoice && !!table;
@@ -452,7 +456,7 @@ export class VoiceChat {
     this.paint();
   }
   private syncRemarkCapture() {
-    const want = !!(this.stream && this.aiEnabled && this.aiTable && this.botTalk.bots.some(s => !this.botTalk.deaf.includes(s)));
+    const want = !!(this.stream && this.aiEnabled && this.aiTable && this.botTalk.bots.some(s => !this.deafBots.has(s)));
     if (!want) { this.stopRemarkCapture(); return; }
     if (this.remark && this.remarkStream === this.stream) return;
     this.stopRemarkCapture();
@@ -478,9 +482,10 @@ export class VoiceChat {
   }
   private async sendRemark(wav: Uint8Array) {
     if (!this.aiEnabled || !this.aiTable || this.remarkBusy) return;
+    if (this.botTalk.bots.every(s => this.deafBots.has(s))) return;
     this.remarkBusy = true;
     try {
-      await this.rpc('ai-remark', {wav: bytesToBase64(wav)});
+      await this.rpc('ai-remark', {wav: bytesToBase64(wav), deaf: [...this.deafBots]});
     } catch (e) {
       if (Date.now() - this.remarkLogAt > 30000) {
         this.remarkLogAt = Date.now();
@@ -748,9 +753,8 @@ export class VoiceChat {
     };
     for (const el of document.querySelectorAll<HTMLButtonElement>('[data-bot-mic]')) {
       const all = el.dataset.botMic === 'all';
-      const on = all ? this.botTalk.deaf.length === 0 : !this.botTalk.deaf.includes(Number(el.dataset.botMic));
+      const on = all ? this.botTalk.bots.some(s => !this.deafBots.has(s)) : !this.deafBots.has(Number(el.dataset.botMic));
       show(el, on, all ? t("web.voice.bots-mic") : on ? t("web.voice.bot-mic-on") : t("web.voice.bot-mic-off"));
-      el.disabled = !this.botTalk.control; // only the host, whose key pays for the hearing
     }
     for (const el of document.querySelectorAll<HTMLButtonElement>('[data-bot-speaker]')) {
       const all = el.dataset.botSpeaker === 'all';
@@ -761,7 +765,14 @@ export class VoiceChat {
       show(el, !!this.stream, this.stream ? t("web.voice.text006") : t("web.voice.text005"));
     }
   }
+  // A speaker switched off silences the remark that is sounding right now.
+  private hushBots() {
+    if (this.aiSource && (!this.soundEnabled || this.mutedBots.has(this.aiSeat))) {
+      try { this.aiSource.stop(); } catch { /* already over */ }
+    }
+  }
   private paint() {
+    this.hushBots();
     this.paintBots();
     for(const [seat,peer] of this.peers){
       const audible=this.soundEnabled && !this.mutedPlayers.has(this.speakerKey(seat));
@@ -816,7 +827,9 @@ export class VoiceChat {
   private async playAIVoice(v: {seat: number; name?: string; text: string; wav?: string}) {
     if (this.mutedBots.has(v.seat)) return;
     const audible = () => this.soundEnabled && !this.mutedBots.has(v.seat);
-    if (!v.wav || !audible()) return; // remarks are heard, never shown as text
+    // Remarks are heard; text appears only when the player asked for it.
+    if (appearance.showVoiceText) this.notify(v.name ? `${v.name}: ${v.text}` : v.text);
+    if (!v.wav || !audible()) return;
     const ctx = this.ensureCtx();
     if (!ctx) return;
     try {
@@ -834,8 +847,13 @@ export class VoiceChat {
       if (this.boostOn) gain.connect(makeLimiter(ctx)).connect(ctx.destination);
       else gain.connect(ctx.destination);
       this.aiSource = src;
+      this.aiSeat = v.seat;
       this.aiSpeaking = true;
+      // The next remark waits for this one, so that bots do not talk over each other.
+      let done = () => {};
+      const ended = new Promise<void>(resolve => { done = resolve; });
       src.onended = () => {
+        done();
         if (this.aiSource !== src) return;
         this.aiSource = undefined;
         this.aiSpeaking = false;
@@ -845,7 +863,10 @@ export class VoiceChat {
       if (ctx.state !== 'running') {
         void ctx.resume().catch(() => {});
         this.log('реплики ИИ: звук ждёт нажатия на экран');
+        return;
       }
+      // A stopped source may never report its end.
+      await Promise.race([ended, new Promise(resolve => setTimeout(resolve, audio.duration * 1000 + 500))]);
     } catch (e) {
       this.aiSpeaking = false; this.aiSpokeAt = Date.now();
       this.log(`реплики ИИ: озвучка не воспроизведена: ${e instanceof Error ? e.message : String(e)}`);

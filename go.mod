@@ -3,6 +3,7 @@ module preferans
 go 1.27.5
 
 require (
+	github.com/go-ole/go-ole v1.3.0
 	github.com/libp2p/go-libp2p v0.51.0
 	github.com/libp2p/go-libp2p-kad-dht v0.42.2
 	github.com/multiformats/go-multiaddr v0.16.1
