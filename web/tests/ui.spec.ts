@@ -825,6 +825,72 @@ test('AI conversation settings and Gemini free preset persist',async({page})=>{
   await expect(page.locator('[data-ai-field="voiceName"]')).toHaveValue('Kore');
   await page.screenshot({path:'../.build/ai-conversation-settings.png'});
 });
+test('bot names and voices are edited in the bots dialog',async({page})=>{
+  await page.setViewportSize({width:1100,height:800});
+  await page.goto(url);
+  await page.route('**/api',async route=>{
+    const action=route.request().postDataJSON().action;
+    if(action==='ai-voices')return route.fulfill({json:{data:{language:'ru',system:true,voices:[
+      {id:'voice-1',name:'Ирина'},{id:'voice-2',name:'Павел'},{id:'voice-3',name:'Алёна'},
+    ]}}});
+    const response=await route.fetch(),body=await response.json();
+    if(action==='status')body.data.roomMode=false;
+    await route.fulfill({response,json:body});
+  });
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  const row=page.locator('#settings-ai .update-row');
+  await expect(row.locator('[data-ai-conversation]')).toBeVisible();
+  const open=row.getByRole('button',{name:'Боты',exact:true});
+  await expect(open).toBeVisible();
+  const checkboxBox=await row.locator('[data-ai-conversation]').boundingBox();
+  const buttonBox=await open.boundingBox();
+  expect(buttonBox!.x).toBeGreaterThan(checkboxBox!.x);
+  await open.click();
+  const dialog=page.locator('dialog.bots-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('data-voice-language','ru');
+  for(const [i,name] of ['Бот 1','Бот 2','Бот 3'].entries())await expect(dialog.locator(`[data-bot-profile-name="${i}"]`)).toHaveAttribute('placeholder',name);
+  for(const [i,voice] of ['voice-1','voice-2','voice-3'].entries())await expect(dialog.locator(`[data-bot-profile-voice="${i}"]`)).toHaveValue(voice);
+  await dialog.locator('[data-bot-profile-name="0"]').fill('Аня');
+  await dialog.locator('[data-bot-profile-name="1"]').fill('Борис');
+  await dialog.locator('[data-bot-profile-name="2"]').fill('Вика');
+  await dialog.locator('[data-bot-profile-voice="1"]').selectOption('voice-3');
+  await page.screenshot({path:'../.build/ai-bots-dialog.png'});
+  await dialog.locator('[data-bots-save]').click();
+  await expect(dialog).toHaveCount(0);
+  await open.click();
+  await expect(page.locator('dialog.bots-dialog [data-bot-profile-name="0"]')).toHaveValue('Аня');
+  await expect(page.locator('dialog.bots-dialog [data-bot-profile-name="1"]')).toHaveValue('Борис');
+  await expect(page.locator('dialog.bots-dialog [data-bot-profile-name="2"]')).toHaveValue('Вика');
+  await expect(page.locator('dialog.bots-dialog [data-bot-profile-voice="1"]')).toHaveValue('voice-3');
+  await page.locator('dialog.bots-dialog [data-bots-close]').click();
+  await expect(page.locator('dialog.bots-dialog')).toHaveCount(0);
+  await saveSettings(page);
+  await page.getByLabel('Боты для отладки').check();
+  await page.locator('#create-form [name="players"]').selectOption('4');
+  await clickIdle(page,page.getByRole('button',{name:'Создать стол →'}));
+  await expect(page.locator('.playing-field')).toContainText('Аня');
+  await expect(page.locator('.playing-field')).toContainText('Борис');
+  await expect(page.locator('.playing-field')).toContainText('Вика');
+});
+test('bots dialog explains missing system voices for the language',async({page})=>{
+  await page.goto(url);
+  await page.route('**/api',async route=>{
+    const action=route.request().postDataJSON().action;
+    if(action==='ai-voices')return route.fulfill({json:{data:{language:'uk',system:false,voices:[]}}});
+    const response=await route.fetch(),body=await response.json();
+    if(action==='status')body.data.roomMode=false;
+    await route.fulfill({response,json:body});
+  });
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  await page.locator('[data-ai-bots]').click();
+  const dialog=page.locator('dialog.bots-dialog');
+  await expect(dialog).toContainText('Для языка игры не найдены системные голоса');
+  await expect(dialog.locator('[data-bot-profile-voice="0"]')).toBeDisabled();
+  await dialog.locator('[data-bots-close]').click();
+});
 for (const [n,dealer] of [[3,2],[4,2],[4,1],[4,3]]) test(`misere tracker retains twelve cards and marks only played: ${n}/${dealer}`,async({page})=>{
   await page.setViewportSize({width:1100,height:800});
   await page.goto(url);

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +34,7 @@ var languageIDs = map[string][]string{"ru": {"419"}, "uk": {"422"}, "en": {"409"
 type Speech struct {
 	mu    sync.Mutex // one COM call at a time
 	known map[string]voiceCheck
+	lists map[string]voiceListCheck
 }
 
 type voiceCheck struct {
@@ -39,8 +42,20 @@ type voiceCheck struct {
 	at time.Time
 }
 
+type voiceEntry struct {
+	id   string
+	name string
+}
+
+type voiceListCheck struct {
+	list []voiceEntry
+	at   time.Time
+}
+
 // New returns the synthesizer of this system.
-func New() *Speech { return &Speech{known: map[string]voiceCheck{}} }
+func New() *Speech {
+	return &Speech{known: map[string]voiceCheck{}, lists: map[string]voiceListCheck{}}
+}
 
 // com runs fn on a thread of its own with COM initialised; the thread ends with the goroutine.
 func com(fn func() error) error {
@@ -104,7 +119,88 @@ func tokens(language string) []*ole.IDispatch {
 			break // the same voices are often listed in both categories
 		}
 	}
+	// Voices, default seat picks and the UI list share one stable order.
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := voiceEntryOf(out[i]), voiceEntryOf(out[j])
+		if !strings.EqualFold(a.name, b.name) {
+			return strings.ToLower(a.name) < strings.ToLower(b.name)
+		}
+		return a.id < b.id
+	})
 	return out
+}
+
+func releaseTokens(list []*ole.IDispatch) {
+	for _, t := range list {
+		t.Release()
+	}
+}
+
+func variantString(token *ole.IDispatch, method, property string) string {
+	if method != "" {
+		if v, err := oleutil.CallMethod(token, method); err == nil && v != nil {
+			text := strings.TrimSpace(v.ToString())
+			_ = v.Clear()
+			if text != "" {
+				return text
+			}
+		}
+	}
+	if property != "" {
+		if v, err := oleutil.GetProperty(token, property); err == nil && v != nil {
+			text := strings.TrimSpace(v.ToString())
+			_ = v.Clear()
+			return text
+		}
+	}
+	return ""
+}
+
+var voiceTextReplacer = strings.NewReplacer("\t", " ", "\r", " ", "\n", " ")
+
+func voiceEntryOf(token *ole.IDispatch) voiceEntry {
+	id := variantString(token, "Id", "Id")
+	if id == "" {
+		id = variantString(token, "", "Id")
+	}
+	name := variantString(token, "GetDescription", "Description")
+	if name == "" {
+		name = id
+	}
+	if id == "" {
+		id = name
+	}
+	return voiceEntry{id: voiceTextReplacer.Replace(id), name: voiceTextReplacer.Replace(name)}
+}
+
+// voiceListLocked returns the voices of a language; the caller holds s.mu.
+func (s *Speech) voiceListLocked(language string) []voiceEntry {
+	if c, ok := s.lists[language]; ok && time.Since(c.at) < recheck {
+		return append([]voiceEntry(nil), c.list...)
+	}
+	var found []voiceEntry
+	_ = com(func() error {
+		list := tokens(language)
+		defer releaseTokens(list)
+		seen := map[string]bool{}
+		for _, token := range list {
+			entry := voiceEntryOf(token)
+			if entry.id == "" || seen[entry.id] {
+				continue
+			}
+			seen[entry.id] = true
+			found = append(found, entry)
+		}
+		sort.SliceStable(found, func(i, j int) bool {
+			return strings.ToLower(found[i].name) < strings.ToLower(found[j].name)
+		})
+		return nil
+	})
+	if s.lists == nil {
+		s.lists = map[string]voiceListCheck{}
+	}
+	s.lists[language] = voiceListCheck{list: append([]voiceEntry(nil), found...), at: time.Now()}
+	return found
 }
 
 // HasVoice is cached: a voice added in the settings is noticed within a minute.
@@ -114,21 +210,31 @@ func (s *Speech) HasVoice(language string) bool {
 	if k, ok := s.known[language]; ok && time.Since(k.at) < recheck {
 		return k.ok
 	}
-	found := false
-	_ = com(func() error {
-		list := tokens(language)
-		found = len(list) > 0
-		for _, t := range list {
-			t.Release()
-		}
-		return nil
-	})
-	s.known[language] = voiceCheck{found, time.Now()}
+	found := len(s.voiceListLocked(language)) > 0
+	if s.known == nil {
+		s.known = map[string]voiceCheck{}
+	}
+	s.known[language] = voiceCheck{ok: found, at: time.Now()}
 	return found
 }
 
+// Voices returns the installed voices of a language as "id<TAB>name" lines.
+func (s *Speech) Voices(language string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.voiceListLocked(language)
+	var out strings.Builder
+	for _, entry := range list {
+		out.WriteString(entry.id)
+		out.WriteByte('\t')
+		out.WriteString(entry.name)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
 // Synthesize writes the text into a temporary WAV file and returns it.
-func (s *Speech) Synthesize(text, language string, variant int) ([]byte, error) {
+func (s *Speech) Synthesize(text, language, voice string, variant int) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, err := os.CreateTemp("", "preferans-voice-*.wav")
@@ -139,26 +245,40 @@ func (s *Speech) Synthesize(text, language string, variant int) ([]byte, error) 
 	_ = f.Close()
 	defer os.Remove(path)
 	variant = max(variant, 0)
+	voice = strings.TrimSpace(voice)
 	err = com(func() error {
 		list := tokens(language)
-		defer func() {
-			for _, t := range list {
-				t.Release()
-			}
-		}()
+		defer releaseTokens(list)
 		if len(list) == 0 {
 			return errors.New("no system voice for " + language)
 		}
-		voice, err := create("SAPI.SpVoice")
+		selected := -1
+		if voice != "" {
+			for i, token := range list {
+				entry := voiceEntryOf(token)
+				if entry.id == voice || entry.name == voice {
+					selected = i
+					break
+				}
+			}
+		}
+		if selected < 0 {
+			index := variant
+			if variant > 0 {
+				index = variant - 1
+			}
+			selected = index % len(list)
+		}
+		speaker, err := create("SAPI.SpVoice")
 		if err != nil {
 			return err
 		}
-		defer voice.Release()
-		if _, err = oleutil.PutPropertyRef(voice, "Voice", list[variant%len(list)]); err != nil {
+		defer speaker.Release()
+		if _, err = oleutil.PutPropertyRef(speaker, "Voice", list[selected]); err != nil {
 			return err
 		}
 		// Bots that share one voice differ by their pace.
-		if _, err = oleutil.PutProperty(voice, "Rate", []int{0, 1, -1}[variant%3]); err != nil {
+		if _, err = oleutil.PutProperty(speaker, "Rate", []int{0, 1, -1}[variant%3]); err != nil {
 			return err
 		}
 		stream, err := create("SAPI.SpFileStream")
@@ -178,11 +298,11 @@ func (s *Speech) Synthesize(text, language string, variant int) ([]byte, error) 
 		if _, err = oleutil.CallMethod(stream, "Open", path, createForWrite, false); err != nil {
 			return err
 		}
-		if _, err = oleutil.PutPropertyRef(voice, "AudioOutputStream", stream); err != nil {
+		if _, err = oleutil.PutPropertyRef(speaker, "AudioOutputStream", stream); err != nil {
 			_, _ = oleutil.CallMethod(stream, "Close")
 			return err
 		}
-		_, err = oleutil.CallMethod(voice, "Speak", text, textIsNotXML)
+		_, err = oleutil.CallMethod(speaker, "Speak", text, textIsNotXML)
 		_, closeErr := oleutil.CallMethod(stream, "Close")
 		return errors.Join(err, closeErr)
 	})

@@ -27,7 +27,8 @@ var secretCipher SecretCipher
 // SystemSpeech is implemented by the Android shell with TextToSpeech.
 type SystemSpeech interface {
 	HasVoice(language string) bool
-	Synthesize(text, language string, variant int) ([]byte, error)
+	Voices(language string) string
+	Synthesize(text, language, voice string, variant int) ([]byte, error)
 }
 
 var systemSpeech SystemSpeech

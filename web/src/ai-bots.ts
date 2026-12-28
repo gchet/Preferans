@@ -7,7 +7,10 @@ import './ai-bots.css';
 type RPC=<T=unknown>(action:string,params?:Record<string,unknown>)=>Promise<T>;
 interface Model {id:string;alias:string;provider:string;url:string;model:string;keyID:string;maxTokens:number;temperature:number;conversationOnly?:boolean;ttsModel?:string;voiceName?:string}
 interface Key {id:string;name:string;hasValue:boolean}
-interface Settings {reviewResponses?:boolean;conversation?:boolean;models:Model[];keys:Key[];timeoutSeconds:number}
+interface BotProfile {name?:string;voice?:string}
+interface Settings {reviewResponses?:boolean;conversation?:boolean;models:Model[];keys:Key[];bots?:BotProfile[];timeoutSeconds:number}
+interface VoiceOption {id:string;name:string}
+interface VoiceOptions {language:string;system:boolean;voices:VoiceOption[]}
 interface Bot {name:string;bot:boolean;botModel?:string}
 const GEMINI={provider:'Google AI Studio',url:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',model:'gemini-3.5-flash-lite',ttsModel:'gemini-3.8-flash-lite-tts',voiceName:'Kore',maxTokens:500,temperature:0.8};
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -26,11 +29,12 @@ export class AIBotsUI {
   private input(name:string,label:string,value:unknown,type='text',attrs='') {return `<label>${t(`web.ai.${label}`)}<input data-ai-field="${name}" type="${type}" value="${esc(value)}" ${attrs}></label>`;}
   private paint(updateURL:string) {
     const root=this.root!; const model=this.settings.models.find(m=>m.id===this.selected);
-    root.innerHTML=`<div class="ai-help"><button type="button" data-ai-voice-help>${t('web.ai.voice_help')}</button><button type="button" data-ai-key-help>${t('web.ai.key_help')}</button></div><label class="check"><input type="checkbox" data-ai-review ${this.settings.reviewResponses?"checked":""} ${this.debugEnabled?"":"disabled"}>${t("web.ai.review-setting")}</label><p class="muted">${t("web.ai.review-help")}</p><label class="check"><input type="checkbox" data-ai-conversation ${this.settings.conversation?"checked":""}>${t("web.ai.conversation")}</label><p class="muted">${t("web.ai.conversation-help")}</p><p class="muted">${t("web.ai.gemini-warning")}</p><h3>${t('web.ai.title')}</h3><p>${t('web.ai.help')}</p>${this.input('timeout','timeout',this.settings.timeoutSeconds,'number','min="1" max="120" step="1"')}<div class="ai-model-layout"><div class="ai-model-list"><select size="5" data-ai-model-list aria-label="${t('web.ai.models')}">${this.settings.models.map(m=>`<option value="${esc(m.id)}" ${m.id===this.selected?'selected':''}>${esc(m.alias)}</option>`).join('')}</select><div class="toolbar"><button type="button" data-ai="add">${t('web.ai.add')}</button><button type="button" data-ai="gemini">${t('web.ai.gemini-preset')}</button><button type="button" data-ai="delete" ${!model?'disabled':''}>${t('web.ai.delete')}</button></div></div><div class="ai-model-editor">${model?`${this.input('alias','alias',model.alias,'text','maxlength="40"')}${this.input('provider','provider',model.provider)}${this.input('url','url',model.url,'url')}${this.input('model','model',model.model)}<label>${t('web.ai.key')}<select data-ai-field="keyID"><option value="">${t('web.ai.no-key')}</option>${this.settings.keys.map(k=>`<option value="${esc(k.id)}" ${k.id===model.keyID?'selected':''}>${esc(k.name)}</option>`).join('')}</select></label><div class="ai-parameters">${this.input('maxTokens','tokens',model.maxTokens,'number','min="1" max="131072" step="1"')}${this.input('temperature','temperature',model.temperature,'number','min="0" max="2" step="0.05"')}</div><label class="check"><input type="checkbox" data-ai-field="conversationOnly" ${model.conversationOnly?"checked":""}>${t('web.ai.conversation-only')}</label><p class="muted">${t('web.ai.conversation-only-help')}</p><details class="ai-voice-output"><summary>${t('web.ai.tts-advanced')}</summary>${this.input('ttsModel','tts-model',model.ttsModel||'')}${this.input('voiceName','voice-name',model.voiceName||'Kore','text','maxlength="40"')}</details>`:`<p>${t('web.ai.empty')}</p>`}</div></div><details class="ai-keys"><summary>${t('web.ai.keys')}</summary><p>${t('web.ai.key-help')}</p><div class="ai-key-list">${this.settings.keys.map(k=>`<div><span>${esc(k.name)}</span><button type="button" data-ai-key-edit="${esc(k.id)}">${t('web.ai.edit')}</button><button type="button" data-ai-key-delete="${esc(k.id)}">${t('web.ai.delete')}</button></div>`).join('')}</div><input type="hidden" data-ai-key-id><label>${t('web.ai.key-name')}<input data-ai-key-name maxlength="40"></label><label for="ai-key-value">${t('web.ai.key-value')}</label><div class="password-input"><input id="ai-key-value" type="password" autocomplete="new-password" spellcheck="false" placeholder="${t('web.ai.key-placeholder')}">${passwordToggle('ai-key-value')}</div><div class="toolbar"><button type="button" data-ai="key-save">${t('web.ai.key-save')}</button><button type="button" data-ai="key-new">${t('web.ai.key-new')}</button></div></details><details class="ai-transfer"><summary>${t('web.ai.transfer')}</summary><p>${t('web.ai.transfer-help')}</p><button type="button" data-ai="export">${t('web.ai.transfer-create')}</button><p data-ai-code></p><label>${t('web.ai.transfer-address')}<input data-ai-transfer-url value="${esc(updateURL)}" type="url" placeholder="${esc(networkConfig.updateAddressHint)}"></label><label>${t('web.ai.transfer-code')}<input data-ai-transfer-code type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false"></label><button type="button" data-ai="import">${t('web.ai.transfer-import')}</button></details><p data-ai-status role="status"></p>`;
+    root.innerHTML=`<div class="ai-help"><button type="button" data-ai-voice-help>${t('web.ai.voice_help')}</button><button type="button" data-ai-key-help>${t('web.ai.key_help')}</button></div><label class="check"><input type="checkbox" data-ai-review ${this.settings.reviewResponses?"checked":""} ${this.debugEnabled?"":"disabled"}>${t("web.ai.review-setting")}</label><p class="muted">${t("web.ai.review-help")}</p><div class="update-row"><label class="check"><input type="checkbox" data-ai-conversation ${this.settings.conversation?"checked":""}>${t("web.ai.conversation")}</label><button type="button" data-ai-bots>${t("web.ai.bots")}</button></div><p class="muted">${t("web.ai.conversation-help")}</p><p class="muted">${t("web.ai.gemini-warning")}</p><h3>${t('web.ai.title')}</h3><p>${t('web.ai.help')}</p>${this.input('timeout','timeout',this.settings.timeoutSeconds,'number','min="1" max="120" step="1"')}<div class="ai-model-layout"><div class="ai-model-list"><select size="5" data-ai-model-list aria-label="${t('web.ai.models')}">${this.settings.models.map(m=>`<option value="${esc(m.id)}" ${m.id===this.selected?'selected':''}>${esc(m.alias)}</option>`).join('')}</select><div class="toolbar"><button type="button" data-ai="add">${t('web.ai.add')}</button><button type="button" data-ai="gemini">${t('web.ai.gemini-preset')}</button><button type="button" data-ai="delete" ${!model?'disabled':''}>${t('web.ai.delete')}</button></div></div><div class="ai-model-editor">${model?`${this.input('alias','alias',model.alias,'text','maxlength="40"')}${this.input('provider','provider',model.provider)}${this.input('url','url',model.url,'url')}${this.input('model','model',model.model)}<label>${t('web.ai.key')}<select data-ai-field="keyID"><option value="">${t('web.ai.no-key')}</option>${this.settings.keys.map(k=>`<option value="${esc(k.id)}" ${k.id===model.keyID?'selected':''}>${esc(k.name)}</option>`).join('')}</select></label><div class="ai-parameters">${this.input('maxTokens','tokens',model.maxTokens,'number','min="1" max="131072" step="1"')}${this.input('temperature','temperature',model.temperature,'number','min="0" max="2" step="0.05"')}</div><label class="check"><input type="checkbox" data-ai-field="conversationOnly" ${model.conversationOnly?"checked":""}>${t('web.ai.conversation-only')}</label><p class="muted">${t('web.ai.conversation-only-help')}</p><details class="ai-voice-output"><summary>${t('web.ai.tts-advanced')}</summary>${this.input('ttsModel','tts-model',model.ttsModel||'')}${this.input('voiceName','voice-name',model.voiceName||'Kore','text','maxlength="40"')}</details>`:`<p>${t('web.ai.empty')}</p>`}</div></div><details class="ai-keys"><summary>${t('web.ai.keys')}</summary><p>${t('web.ai.key-help')}</p><div class="ai-key-list">${this.settings.keys.map(k=>`<div><span>${esc(k.name)}</span><button type="button" data-ai-key-edit="${esc(k.id)}">${t('web.ai.edit')}</button><button type="button" data-ai-key-delete="${esc(k.id)}">${t('web.ai.delete')}</button></div>`).join('')}</div><input type="hidden" data-ai-key-id><label>${t('web.ai.key-name')}<input data-ai-key-name maxlength="40"></label><label for="ai-key-value">${t('web.ai.key-value')}</label><div class="password-input"><input id="ai-key-value" type="password" autocomplete="new-password" spellcheck="false" placeholder="${t('web.ai.key-placeholder')}">${passwordToggle('ai-key-value')}</div><div class="toolbar"><button type="button" data-ai="key-save">${t('web.ai.key-save')}</button><button type="button" data-ai="key-new">${t('web.ai.key-new')}</button></div></details><details class="ai-transfer"><summary>${t('web.ai.transfer')}</summary><p>${t('web.ai.transfer-help')}</p><button type="button" data-ai="export">${t('web.ai.transfer-create')}</button><p data-ai-code></p><label>${t('web.ai.transfer-address')}<input data-ai-transfer-url value="${esc(updateURL)}" type="url" placeholder="${esc(networkConfig.updateAddressHint)}"></label><label>${t('web.ai.transfer-code')}<input data-ai-transfer-code type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false"></label><button type="button" data-ai="import">${t('web.ai.transfer-import')}</button></details><p data-ai-status role="status"></p>`;
     // Replace the delegated listener when repainting this section.
     root.removeEventListener('click',this.click);root.addEventListener('click',this.click);
     root.querySelector<HTMLButtonElement>('[data-ai-voice-help]')!.onclick = () => showVoiceHelp(/Android/i.test(navigator.userAgent));
     root.querySelector<HTMLButtonElement>('[data-ai-key-help]')!.onclick = () => this.showKeyHelp(updateURL);
+    root.querySelector<HTMLButtonElement>('[data-ai-bots]')!.onclick = () => void this.showBots(updateURL);
     root.onchange=event=>{const el=event.target as HTMLSelectElement;if(el.matches('[data-ai-model-list]')){this.capture();this.selected=el.value;this.paint(updateURL);}};
     root.dataset.updateUrl=updateURL;
   }
@@ -67,6 +71,66 @@ export class AIBotsUI {
       }
     };
     dialog.querySelector<HTMLButtonElement>('[data-key-close]')!.onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  // The language of the voice list follows the interface language and the installed voices.
+  private async showBots(updateURL: string) {
+    this.capture();
+    let options: VoiceOptions;
+    try {
+      options = await this.rpc<VoiceOptions>('ai-voices');
+    } catch (error) {
+      this.root?.querySelector('[data-ai-status]')?.replaceChildren(document.createTextNode(error instanceof Error ? error.message : String(error)));
+      return;
+    }
+    if (!this.root?.isConnected) return;
+    const voices = options.voices || [];
+    const profiles = [0, 1, 2].map(i => {
+      const saved = this.settings.bots?.[i] || {};
+      let voice = saved.voice || '';
+      // With three or more voices each bot gets its own one by default.
+      if (!voice && voices.length >= 3) voice = voices[i]?.id || '';
+      return {name: saved.name || '', voice};
+    });
+    const dialog = document.createElement('dialog');
+    dialog.className = 'app-confirm bots-dialog';
+    dialog.dataset.voiceLanguage = options.language;
+    dialog.innerHTML = `<h2>${t('web.ai.bots_title')}</h2><p class="muted">${esc(t('web.ai.bots_help'))}</p>`
+      + profiles.map((profile, i) => {
+        const fallback = t('web.bot.name', {p0: String(i + 1)});
+        const voiceOptions = `<option value="">${esc(t('web.ai.bot_voice_default'))}</option>`
+          + voices.map(v => `<option value="${esc(v.id)}" ${v.id === profile.voice ? 'selected' : ''}>${esc(v.name)}</option>`).join('')
+          + (profile.voice && !voices.some(v => v.id === profile.voice)
+            ? `<option value="${esc(profile.voice)}" selected>${esc(t('web.ai.bot_voice_unavailable', {p0: profile.voice}))}</option>` : '');
+        return `<div class="bot-profile-row"><label>${esc(t('web.ai.bot_name'))} · ${esc(fallback)}<input data-bot-profile-name="${i}" maxlength="24" value="${esc(profile.name)}" placeholder="${esc(fallback)}"></label><label>${esc(t('web.ai.bot_voice'))}<select data-bot-profile-voice="${i}" ${options.system ? '' : 'disabled'}>${voiceOptions}</select></label></div>`;
+      }).join('')
+      + (options.system ? '' : `<p class="muted">${esc(t('web.ai.bots_no_voice'))}</p>`)
+      + `<p class="muted" role="status" data-bots-status></p><div class="ai-help"><button type="button" class="primary" data-bots-save>${t('web.main.text095')}</button><button type="button" data-bots-close>${t('web.ai.voice_close')}</button></div>`;
+    const status = dialog.querySelector<HTMLElement>('[data-bots-status]')!;
+    const save = dialog.querySelector<HTMLButtonElement>('[data-bots-save]')!;
+    save.onclick = async () => {
+      save.disabled = true;
+      status.textContent = '';
+      try {
+        this.capture();
+        this.settings.bots = profiles.map((_, i) => ({
+          name: dialog.querySelector<HTMLInputElement>(`[data-bot-profile-name="${i}"]`)!.value.trim(),
+          voice: dialog.querySelector<HTMLSelectElement>(`[data-bot-profile-voice="${i}"]`)!.value,
+        }));
+        await this.rpc('ai-save', {ai: this.settings});
+        this.paint(updateURL);
+        this.changed();
+        dialog.close();
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : String(error);
+      } finally {
+        save.disabled = false;
+      }
+    };
+    dialog.querySelector<HTMLButtonElement>('[data-bots-close]')!.onclick = () => dialog.close();
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
     dialog.showModal();

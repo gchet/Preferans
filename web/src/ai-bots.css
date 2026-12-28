@@ -3,6 +3,10 @@
 .ai-model-list .toolbar {display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
 .ai-parameters {display:grid;grid-template-columns:1fr 1fr;gap:12px;}
 .ai-keys,.ai-transfer {margin-top:16px;padding-top:12px;border-top:1px solid var(--line);}
+.bot-profile-row {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0;}
+.bot-profile-row label {display:flex;flex-direction:column;gap:4px;}
+.bot-profile-row input,.bot-profile-row select {width:100%;box-sizing:border-box;}
+@media(max-width:550px){.bot-profile-row{grid-template-columns:1fr;}}
 .ai-key-list>div {display:flex;align-items:center;gap:8px;margin:8px 0;}
 .ai-key-list span {flex:1;}
 [data-ai-code] {font-size:1.1em;font-weight:700;user-select:text;overflow-wrap:anywhere;}

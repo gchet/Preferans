@@ -72,6 +72,8 @@ func (a *App) RPC(r Request) (any, error) {
 		return nil, a.ImportAITransfer(r.Name, r.Code)
 	case "ai-settings":
 		return a.AISettings(), nil
+	case "ai-voices":
+		return a.AIVoiceOptions(), nil
 	case "ai-save":
 		return nil, a.SaveAISettings(r.AI)
 	case "ai-gemini-check":

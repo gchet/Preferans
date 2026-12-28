@@ -660,9 +660,10 @@ func (a *App) speakConversation(parent context.Context, req *conversationRequest
 	if text != "" && req.system && !a.conversationCanceled(req) {
 		a.mu.Lock()
 		speech := a.speech
+		voice := a.botVoiceLocked(req.seat)
 		a.mu.Unlock()
 		if speech != nil {
-			clip, err := speech.Synthesize(text, req.language, req.seat)
+			clip, err := speech.Synthesize(text, req.language, voice, req.seat)
 			if err == nil && len(clip) >= 44 && len(clip) <= maxAIVoiceWav {
 				wav, source = clip, "system"
 			} else if err != nil {

@@ -87,7 +87,13 @@ func TestBanterDoesNotRepeat(t *testing.T) {
 type fakeSpeech map[string]bool
 
 func (f fakeSpeech) HasVoice(language string) bool { return f[language] }
-func (f fakeSpeech) Synthesize(string, string, int) ([]byte, error) {
+func (f fakeSpeech) Voices(language string) string {
+	if !f[language] {
+		return ""
+	}
+	return language + "-voice\tVoice"
+}
+func (f fakeSpeech) Synthesize(string, string, string, int) ([]byte, error) {
 	return append([]byte("RIFF"), make([]byte, 60)...), nil
 }
 

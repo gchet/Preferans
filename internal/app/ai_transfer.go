@@ -222,6 +222,18 @@ func (a *App) ImportAITransfer(address, code string) error {
 	if bundle.Settings.TimeoutSeconds < 1 || bundle.Settings.TimeoutSeconds > 120 {
 		return aiError("timeout")
 	}
+	if bundle.Settings.Bots == nil {
+		bundle.Settings.Bots = a.ai.settings.Bots
+	}
+	bundle.Settings.Bots = normalizeBotProfiles(bundle.Settings.Bots)
+	for _, bot := range bundle.Settings.Bots {
+		if len([]rune(bot.Name)) > 24 || strings.ContainsAny(bot.Name, "\r\n\t") {
+			return aiError("invalid-bot-name")
+		}
+		if len([]rune(bot.Voice)) > 200 || strings.ContainsAny(bot.Voice, "\r\n\t") {
+			return aiError("invalid-bot-voice")
+		}
+	}
 	aliases, ids := map[string]bool{}, map[string]bool{}
 	for _, m := range bundle.Settings.Models {
 		if m.Validate() != nil || aliases[strings.ToLower(m.Alias)] || ids[m.ID] {

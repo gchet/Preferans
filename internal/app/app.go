@@ -450,7 +450,7 @@ func (a *App) FillBots() (int, error) {
 	sv.State = sv.State.Clone()
 	sv.Keys = append([]string{}, sv.Keys...)
 	for _, i := range seats {
-		sv.State.Players[i] = game.Player{Name: locales.Format("go.internal.app.app.text007", i), Bot: true, Ready: true}
+		sv.State.Players[i] = game.Player{Name: a.botBaseNameLocked(i), Bot: true, Ready: true}
 		sv.Keys[i] = game.ID()
 	}
 	sv.State.Revision++
@@ -508,15 +508,15 @@ func (a *App) Create(n, target int, name string, bots bool) error {
 		r.PassPrices = append([]int{}, r.PassPrices...)
 		s.Rules = &r
 	}
-	a.mu.Unlock()
 	if name != "" {
 		s.Players[0].Name = name
 	}
 	for i := 1; i < n; i++ {
 		if bots {
-			s.Players[i] = game.Player{Name: locales.Format("go.internal.app.app.text008", i), Bot: true, Ready: true}
+			s.Players[i] = game.Player{Name: a.botBaseNameLocked(i), Bot: true, Ready: true}
 		}
 	}
+	a.mu.Unlock()
 	sv := Saved{State: s, Keys: make([]string, n), Joined: make([]bool, n), Table: s.ID}
 	for i := range sv.Keys {
 		sv.Keys[i] = game.ID()

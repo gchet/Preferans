@@ -35,7 +35,7 @@ class AndroidSpeech(context: Context) : SystemSpeech {
     }
 
     /** Installed voices of the language that work without a network. */
-    private fun voices(language: String): List<Voice> {
+    private fun availableVoices(language: String): List<Voice> {
         if (!ready) return emptyList()
         val wanted = Locale(language).isO3Language
         return try {
@@ -47,14 +47,23 @@ class AndroidSpeech(context: Context) : SystemSpeech {
         } catch (_: Exception) { emptyList() }
     }
 
-    override fun hasVoice(language: String): Boolean = voices(language).isNotEmpty()
+    private fun voiceID(voice: Voice): String = voice.name.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
 
     @Synchronized
-    override fun synthesize(text: String, language: String, variant: Long): ByteArray {
-        val list = voices(language)
+    override fun hasVoice(language: String): Boolean = availableVoices(language).isNotEmpty()
+
+    @Synchronized
+    override fun voices(language: String): String =
+        availableVoices(language).joinToString("\n") { "${voiceID(it)}\t${voiceID(it)}" }
+
+    @Synchronized
+    override fun synthesize(text: String, language: String, voice: String, variant: Long): ByteArray {
+        val list = availableVoices(language)
         check(list.isNotEmpty()) { "no system voice for $language" }
         val seat = variant.coerceAtLeast(0).toInt()
-        tts.voice = list[seat % list.size]
+        val chosen = voice.takeIf { it.isNotEmpty() }?.let { id -> list.firstOrNull { voiceID(it) == id } }
+        val index = if (chosen != null) list.indexOf(chosen) else ((if (seat > 0) seat - 1 else 0) % list.size)
+        tts.voice = chosen ?: list[index]
         // Bots that share one voice differ by their pitch.
         tts.setPitch(floatArrayOf(1.0f, 0.85f, 1.15f, 0.95f)[seat % 4])
         val id = UUID.randomUUID().toString()

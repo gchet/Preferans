@@ -347,7 +347,7 @@ func (a *App) roomTable(resume string, n, target int, name string, bots bool) er
 			if !bots {
 				continue // The host can fill these empty seats from the table lobby.
 			}
-			sv.State.Players[seat] = game.Player{Name: locales.Format("go.internal.app.rooms.text009", seat), Bot: true, Ready: true}
+			sv.State.Players[seat] = game.Player{Name: a.botBaseNameLocked(seat), Bot: true, Ready: true}
 			a.connected[seat] = true
 		}
 	} else if len(sv.PlayerIDs) != len(sv.State.Players) {

@@ -20,13 +20,18 @@ type AIKey struct {
 	Name     string `json:"name"`
 	HasValue bool   `json:"hasValue"`
 }
+type BotProfile struct {
+	Name  string `json:"name,omitempty"`
+	Voice string `json:"voice,omitempty"`
+}
 type AISettings struct {
-	ReviewResponses bool       `json:"reviewResponses"`
-	PromptLanguage  string     `json:"promptLanguage"`
-	Conversation    bool       `json:"conversation"`
-	Models          []ai.Model `json:"models"`
-	Keys            []AIKey    `json:"keys"`
-	TimeoutSeconds  int        `json:"timeoutSeconds"`
+	ReviewResponses bool         `json:"reviewResponses"`
+	PromptLanguage  string       `json:"promptLanguage"`
+	Conversation    bool         `json:"conversation"`
+	Models          []ai.Model   `json:"models"`
+	Keys            []AIKey      `json:"keys"`
+	Bots            []BotProfile `json:"bots"`
+	TimeoutSeconds  int          `json:"timeoutSeconds"`
 }
 type aiState struct {
 	client          ai.Client
@@ -59,12 +64,24 @@ type aiRequest struct {
 }
 
 func aiError(code string) error { key := "go.ai." + code; return locales.Errorf(key) }
+
+func normalizeBotProfiles(profiles []BotProfile) []BotProfile {
+	out := make([]BotProfile, 3)
+	for i := range out {
+		if i < len(profiles) {
+			out[i] = BotProfile{Name: strings.TrimSpace(profiles[i].Name), Voice: strings.TrimSpace(profiles[i].Voice)}
+		}
+	}
+	return out
+}
+
 func (a *App) initAI() {
-	a.ai.settings = AISettings{PromptLanguage: "ru", Models: []ai.Model{}, Keys: []AIKey{}, TimeoutSeconds: 10}
+	a.ai.settings = AISettings{PromptLanguage: "ru", Models: []ai.Model{}, Keys: []AIKey{}, Bots: normalizeBotProfiles(nil), TimeoutSeconds: 10}
 	var settings AISettings
 	if a.config.Load("ai-settings", &settings) == nil {
 		a.ai.settings = settings
 	}
+	a.ai.settings.Bots = normalizeBotProfiles(a.ai.settings.Bots)
 	if a.ai.settings.TimeoutSeconds < 1 || a.ai.settings.TimeoutSeconds > 120 {
 		a.ai.settings.TimeoutSeconds = 10
 	}
@@ -103,6 +120,7 @@ func (a *App) AISettings() AISettings {
 	s := a.ai.settings
 	s.Models = append([]ai.Model{}, s.Models...)
 	s.Keys = append([]AIKey{}, s.Keys...)
+	s.Bots = append([]BotProfile{}, s.Bots...)
 	for i := range s.Keys {
 		s.Keys[i].HasValue = a.ai.encrypted[s.Keys[i].ID] != ""
 	}
@@ -163,6 +181,20 @@ func (a *App) SaveAISettings(settings AISettings) error {
 		settings.Models[i] = m
 	}
 	settings.Keys = append([]AIKey{}, a.ai.settings.Keys...)
+	botsSource := settings.Bots
+	if botsSource == nil {
+		botsSource = a.ai.settings.Bots
+	}
+	bots := normalizeBotProfiles(botsSource)
+	for i := range bots {
+		if len([]rune(bots[i].Name)) > 24 || strings.ContainsAny(bots[i].Name, "\r\n\t") {
+			return aiError("invalid-bot-name")
+		}
+		if len([]rune(bots[i].Voice)) > 200 || strings.ContainsAny(bots[i].Voice, "\r\n\t") {
+			return aiError("invalid-bot-voice")
+		}
+	}
+	settings.Bots = bots
 	if settings.Models == nil {
 		settings.Models = []ai.Model{}
 	}
@@ -297,7 +329,7 @@ func (a *App) updateBotNamesLocked(s *game.State) bool {
 		if !p.Bot {
 			continue
 		}
-		name := locales.Format("go.internal.app.app.text008", i)
+		name := a.botBaseNameLocked(i)
 		if p.BotModel != "" {
 			if m, ok := a.modelLocked(p.BotModel); ok {
 				name += " " + m.Alias
@@ -314,6 +346,24 @@ func (a *App) updateBotNamesLocked(s *game.State) bool {
 		}
 	}
 	return changed
+}
+
+// botBaseNameLocked is the bot's own name without the model alias suffix.
+func (a *App) botBaseNameLocked(seat int) string {
+	if seat >= 1 && seat-1 < len(a.ai.settings.Bots) {
+		if name := strings.TrimSpace(a.ai.settings.Bots[seat-1].Name); name != "" {
+			return name
+		}
+	}
+	return locales.Format("go.internal.app.app.text008", seat)
+}
+
+// botVoiceLocked is the system voice chosen for the bot, empty for the default.
+func (a *App) botVoiceLocked(seat int) string {
+	if seat >= 1 && seat-1 < len(a.ai.settings.Bots) {
+		return strings.TrimSpace(a.ai.settings.Bots[seat-1].Voice)
+	}
+	return ""
 }
 func (a *App) AssignBot(seat int, model string) error {
 	a.mu.Lock()

@@ -52,7 +52,7 @@ func (a *App) banterLineLocked(language, key, name string, amount int) string {
 	line := fresh[rand.IntN(len(fresh))]
 	a.ai.banterUsed[id] = append(used, line)
 	_ = a.config.Save("ai-banter-used", a.ai.banterUsed)
-	return fillBanter(line, language, spokenName(name), amount)
+	return fillBanter(line, language, a.spokenNameLocked(name), amount)
 }
 
 func (a *App) rememberBanterLocked(text string) {
@@ -75,6 +75,24 @@ func spokenName(name string) string {
 		return short
 	}
 	return name
+}
+
+// spokenNameLocked also drops the model alias from a custom bot name.
+func (a *App) spokenNameLocked(name string) string {
+	if s := a.saved.State; s != nil {
+		for _, p := range s.Players {
+			if !p.Bot || p.Name != name {
+				continue
+			}
+			if p.BotModel != "" {
+				if m, ok := a.modelLocked(p.BotModel); ok {
+					name = strings.TrimSuffix(name, " "+m.Alias)
+				}
+			}
+			break
+		}
+	}
+	return spokenName(name)
 }
 
 // asksWho tells the model's mark for "who said that?" or "what is your name?".
