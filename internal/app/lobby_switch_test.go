@@ -7,7 +7,7 @@ import (
 	"preferans/internal/p2p"
 )
 
-// Смена сервиса комнат вне комнаты ждёт, пока новый ведущий продержится лучшим lobbyHostSettle: кратковременное
+// Смена сервиса комнат ждёт, пока новый ведущий продержится лучшим lobbyHostSettle: кратковременное
 // появление relay-адресов у настольного узла не должно дёргать всех между сервисами.
 func TestLobbyDefersHostSwitch(t *testing.T) {
 	a := New(t.TempDir())
@@ -41,42 +41,37 @@ func TestLobbyDefersHostSwitch(t *testing.T) {
 	}
 }
 
-// Пока игрок в комнате, уже выбранный сервис комнат не меняем; исключение — отказ или исчезновение ведущего и переход
-// своей комнаты к впервые избранному ведущему (см. TestLobbyMovesPlayerInRoomToElectedHost).
-func TestLobbyDefersSwitchInRoom(t *testing.T) {
+// Игрок в комнате тоже переходит к лучшему ведущему, хотя и с выдержкой. Партия 27.12: двое вошли в «Север» на одном
+// сервисе, двое на другом, и запрет смены сервиса в комнате не давал им собраться вместе.
+func TestLobbySwitchesInRoomAfterSettle(t *testing.T) {
 	a := New(t.TempDir())
 	defer a.Close()
-	const self, other = "self", "other"
+	const self, best, worse = "self", "best", "worse"
 	a.mu.Lock()
 	a.lobbyEnabled = true
 	a.lobbyReady = true
 	a.rooms.config.Current = "room1"
-	a.lobbyElected = true
 	a.mu.Unlock()
-	if !a.lobbyDeferSwitch(other, self, []p2p.Announcement{{ID: other}}, false) {
-		t.Fatal("в комнате выбранный свой сервис не меняем")
+	for _, cur := range []string{"", worse} { // свой сервис и чужой
+		a.mu.Lock()
+		a.lobbyHost = cur
+		a.mu.Unlock()
+		alive := []p2p.Announcement{{ID: best}, {ID: worse}}
+		if !a.lobbyDeferSwitch(best, self, alive, false) {
+			t.Fatalf("сервис %q: первое появление лучшего ведущего откладывается", cur)
+		}
+		a.mu.Lock()
+		a.lobbyPrefSince = time.Now().Add(-lobbyHostSettle - time.Second)
+		a.mu.Unlock()
+		if a.lobbyDeferSwitch(best, self, alive, false) {
+			t.Fatalf("сервис %q: после выдержки игрок в комнате переходит к лучшему ведущему", cur)
+		}
 	}
-	if a.lobbyDeferSwitch(other, self, []p2p.Announcement{{ID: other}}, true) {
-		t.Fatal("если ведущий перестал отвечать, переключаемся")
+	if a.lobbyDeferSwitch(best, self, []p2p.Announcement{{ID: best}, {ID: worse}}, true) {
+		t.Fatal("если нынешний ведущий перестал отвечать, переключаемся сразу")
 	}
-	a.mu.Lock()
-	a.lobbyElected = false // своя комната до первого выбора ведущего
-	a.mu.Unlock()
-	if a.lobbyDeferSwitch(other, self, []p2p.Announcement{{ID: other}}, false) {
-		t.Fatal("своя комната до выбора ведущего переходит к избранному ведущему")
-	}
-	a.mu.Lock()
-	a.lobbyHost = "host1"
-	a.mu.Unlock()
-	alive := []p2p.Announcement{{ID: other}, {ID: "host1"}}
-	if !a.lobbyDeferSwitch(other, self, alive, false) {
-		t.Fatal("в комнате на чужом сервисе ведущего не меняем")
-	}
-	if !a.lobbyDeferSwitch(other, self, alive, false) {
-		t.Fatal("в комнате выдержка не требуется: просто остаёмся")
-	}
-	if a.lobbyDeferSwitch(other, self, []p2p.Announcement{{ID: other}}, false) {
-		t.Fatal("если прежний ведущий пропал из живых объявлений, переключаемся сразу")
+	if a.lobbyDeferSwitch(best, self, []p2p.Announcement{{ID: best}}, false) {
+		t.Fatal("если нынешний ведущий пропал из живых объявлений, переключаемся сразу")
 	}
 }
 
