@@ -3628,6 +3628,8 @@ test('the speaker of the talking bot is animated', async ({page}) => {
 });
 
 test('a pasted Gemini key is checked, saved and given to a model', async ({page}) => {
+  // Saving a key needs the secure storage of Windows or Android; CI runs on Linux.
+  test.skip(process.platform !== 'win32', 'no secure key storage');
   const checked: string[] = [];
   await page.route('**/api', async route => {
     const body = route.request().postDataJSON();
