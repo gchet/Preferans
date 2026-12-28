@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ole "github.com/go-ole/go-ole"
@@ -33,9 +34,12 @@ var languageIDs = map[string][]string{"ru": {"419"}, "uk": {"422"}, "en": {"409"
 // Speech is safe for concurrent use.
 type Speech struct {
 	mu      sync.Mutex // one COM call at a time
-	rhVoice bool       // prefer RHVoice tokens when installed
+	rhVoice bool       // the setting the caches and tokens were built with
 	known   map[string]voiceCheck
 	lists   map[string]voiceListCheck
+	// wanted is the latest setting. It is read under mu, but written without it:
+	// switching the option must not wait for a remark that is being synthesized.
+	wanted atomic.Bool
 }
 
 type voiceCheck struct {
@@ -55,20 +59,23 @@ type voiceListCheck struct {
 
 // New returns the synthesizer of this system.
 func New() *Speech {
-	return &Speech{rhVoice: true, known: map[string]voiceCheck{}, lists: map[string]voiceListCheck{}}
+	s := &Speech{rhVoice: true, known: map[string]voiceCheck{}, lists: map[string]voiceListCheck{}}
+	s.wanted.Store(true)
+	return s
 }
 
 // SetRHVoice enables an explicit search for the RHVoice SAPI 5 voices. When
 // they are absent the synthesizer falls back to the usual OneCore/SAPI list.
-func (s *Speech) SetRHVoice(enabled bool) {
+func (s *Speech) SetRHVoice(enabled bool) { s.wanted.Store(enabled) }
+
+// lock takes mu and applies the latest RHVoice setting, dropping stale caches.
+func (s *Speech) lock() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.rhVoice == enabled {
-		return
+	if wanted := s.wanted.Load(); wanted != s.rhVoice {
+		s.rhVoice = wanted
+		s.known = map[string]voiceCheck{}
+		s.lists = map[string]voiceListCheck{}
 	}
-	s.rhVoice = enabled
-	s.known = map[string]voiceCheck{}
-	s.lists = map[string]voiceListCheck{}
 }
 
 // com runs fn on a thread of its own with COM initialised; the thread ends with the goroutine.
@@ -270,7 +277,7 @@ func (s *Speech) voiceListLocked(language string) []voiceEntry {
 
 // HasVoice is cached: a voice added in the settings is noticed within a minute.
 func (s *Speech) HasVoice(language string) bool {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 	if k, ok := s.known[language]; ok && time.Since(k.at) < recheck {
 		return k.ok
@@ -285,7 +292,7 @@ func (s *Speech) HasVoice(language string) bool {
 
 // Voices returns the installed voices of a language as "id<TAB>name" lines.
 func (s *Speech) Voices(language string) string {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 	list := s.voiceListLocked(language)
 	var out strings.Builder
@@ -300,7 +307,7 @@ func (s *Speech) Voices(language string) string {
 
 // Synthesize writes the text into a temporary WAV file and returns it.
 func (s *Speech) Synthesize(text, language, voice string, variant int) ([]byte, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 	f, err := os.CreateTemp("", "preferans-voice-*.wav")
 	if err != nil {

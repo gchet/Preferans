@@ -5,6 +5,7 @@ package sysspeech
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // Uses the installed voices and writes to a file only: nothing is heard.
@@ -80,5 +81,28 @@ func TestRHVoiceVoicesWhenInstalled(t *testing.T) {
 	s.SetRHVoice(false)
 	if s.Voices("ru") == "" {
 		t.Fatal("disabled RHVoice left no Russian voice")
+	}
+}
+
+// The setting is switched while the application holds its own lock, so it must
+// not wait for a synthesis in progress.
+func TestSetRHVoiceDoesNotWaitForSynthesis(t *testing.T) {
+	s := New()
+	s.mu.Lock() // as during Synthesize
+	done := make(chan struct{})
+	go func() {
+		s.SetRHVoice(false)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetRHVoice waited for the synthesizer lock")
+	}
+	s.mu.Unlock()
+	s.lock()
+	defer s.mu.Unlock()
+	if s.rhVoice {
+		t.Fatal("the new setting was not applied")
 	}
 }
