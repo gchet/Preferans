@@ -1906,3 +1906,7 @@ body.at-table .table-heading .pass-reminder { display: block; margin: -1px 0 -13
 .voice-help { max-height: 85vh; overflow-y: auto; }
 .voice-help li { margin-bottom: .5em; text-align: left; }
 .voice-help a { overflow-wrap: anywhere; user-select: text; }
+.ai-help { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.key-help input { width: 100%; box-sizing: border-box; }
+.whats-new { max-height: 40vh; overflow-y: auto; text-align: left; }
+.whats-new p { white-space: pre-line; }

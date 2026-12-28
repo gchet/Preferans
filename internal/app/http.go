@@ -74,6 +74,8 @@ func (a *App) RPC(r Request) (any, error) {
 		return a.AISettings(), nil
 	case "ai-save":
 		return nil, a.SaveAISettings(r.AI)
+	case "ai-gemini-check":
+		return nil, a.CheckGeminiKey(r.Secret)
 	case "ai-key-save":
 		return a.SaveAIKey(r.ID, r.Name, r.Secret)
 	case "ai-key-delete":

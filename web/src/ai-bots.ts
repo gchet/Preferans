@@ -26,13 +26,74 @@ export class AIBotsUI {
   private input(name:string,label:string,value:unknown,type='text',attrs='') {return `<label>${t(`web.ai.${label}`)}<input data-ai-field="${name}" type="${type}" value="${esc(value)}" ${attrs}></label>`;}
   private paint(updateURL:string) {
     const root=this.root!; const model=this.settings.models.find(m=>m.id===this.selected);
-    root.innerHTML=`<button type="button" data-ai-voice-help>${t('web.ai.voice_help')}</button><label class="check"><input type="checkbox" data-ai-review ${this.settings.reviewResponses?"checked":""} ${this.debugEnabled?"":"disabled"}>${t("web.ai.review-setting")}</label><p class="muted">${t("web.ai.review-help")}</p><label class="check"><input type="checkbox" data-ai-conversation ${this.settings.conversation?"checked":""}>${t("web.ai.conversation")}</label><p class="muted">${t("web.ai.conversation-help")}</p><p class="muted">${t("web.ai.gemini-warning")}</p><h3>${t('web.ai.title')}</h3><p>${t('web.ai.help')}</p>${this.input('timeout','timeout',this.settings.timeoutSeconds,'number','min="1" max="120" step="1"')}<div class="ai-model-layout"><div class="ai-model-list"><select size="5" data-ai-model-list aria-label="${t('web.ai.models')}">${this.settings.models.map(m=>`<option value="${esc(m.id)}" ${m.id===this.selected?'selected':''}>${esc(m.alias)}</option>`).join('')}</select><div class="toolbar"><button type="button" data-ai="add">${t('web.ai.add')}</button><button type="button" data-ai="gemini">${t('web.ai.gemini-preset')}</button><button type="button" data-ai="delete" ${!model?'disabled':''}>${t('web.ai.delete')}</button></div></div><div class="ai-model-editor">${model?`${this.input('alias','alias',model.alias,'text','maxlength="40"')}${this.input('provider','provider',model.provider)}${this.input('url','url',model.url,'url')}${this.input('model','model',model.model)}<label>${t('web.ai.key')}<select data-ai-field="keyID"><option value="">${t('web.ai.no-key')}</option>${this.settings.keys.map(k=>`<option value="${esc(k.id)}" ${k.id===model.keyID?'selected':''}>${esc(k.name)}</option>`).join('')}</select></label><div class="ai-parameters">${this.input('maxTokens','tokens',model.maxTokens,'number','min="1" max="131072" step="1"')}${this.input('temperature','temperature',model.temperature,'number','min="0" max="2" step="0.05"')}</div><label class="check"><input type="checkbox" data-ai-field="conversationOnly" ${model.conversationOnly?"checked":""}>${t('web.ai.conversation-only')}</label><p class="muted">${t('web.ai.conversation-only-help')}</p><details class="ai-voice-output"><summary>${t('web.ai.tts-advanced')}</summary>${this.input('ttsModel','tts-model',model.ttsModel||'')}${this.input('voiceName','voice-name',model.voiceName||'Kore','text','maxlength="40"')}</details>`:`<p>${t('web.ai.empty')}</p>`}</div></div><details class="ai-keys"><summary>${t('web.ai.keys')}</summary><p>${t('web.ai.key-help')}</p><div class="ai-key-list">${this.settings.keys.map(k=>`<div><span>${esc(k.name)}</span><button type="button" data-ai-key-edit="${esc(k.id)}">${t('web.ai.edit')}</button><button type="button" data-ai-key-delete="${esc(k.id)}">${t('web.ai.delete')}</button></div>`).join('')}</div><input type="hidden" data-ai-key-id><label>${t('web.ai.key-name')}<input data-ai-key-name maxlength="40"></label><label for="ai-key-value">${t('web.ai.key-value')}</label><div class="password-input"><input id="ai-key-value" type="password" autocomplete="new-password" spellcheck="false" placeholder="${t('web.ai.key-placeholder')}">${passwordToggle('ai-key-value')}</div><div class="toolbar"><button type="button" data-ai="key-save">${t('web.ai.key-save')}</button><button type="button" data-ai="key-new">${t('web.ai.key-new')}</button></div></details><details class="ai-transfer"><summary>${t('web.ai.transfer')}</summary><p>${t('web.ai.transfer-help')}</p><button type="button" data-ai="export">${t('web.ai.transfer-create')}</button><p data-ai-code></p><label>${t('web.ai.transfer-address')}<input data-ai-transfer-url value="${esc(updateURL)}" type="url" placeholder="${esc(networkConfig.updateAddressHint)}"></label><label>${t('web.ai.transfer-code')}<input data-ai-transfer-code type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false"></label><button type="button" data-ai="import">${t('web.ai.transfer-import')}</button></details><p data-ai-status role="status"></p>`;
+    root.innerHTML=`<div class="ai-help"><button type="button" data-ai-voice-help>${t('web.ai.voice_help')}</button><button type="button" data-ai-key-help>${t('web.ai.key_help')}</button></div><label class="check"><input type="checkbox" data-ai-review ${this.settings.reviewResponses?"checked":""} ${this.debugEnabled?"":"disabled"}>${t("web.ai.review-setting")}</label><p class="muted">${t("web.ai.review-help")}</p><label class="check"><input type="checkbox" data-ai-conversation ${this.settings.conversation?"checked":""}>${t("web.ai.conversation")}</label><p class="muted">${t("web.ai.conversation-help")}</p><p class="muted">${t("web.ai.gemini-warning")}</p><h3>${t('web.ai.title')}</h3><p>${t('web.ai.help')}</p>${this.input('timeout','timeout',this.settings.timeoutSeconds,'number','min="1" max="120" step="1"')}<div class="ai-model-layout"><div class="ai-model-list"><select size="5" data-ai-model-list aria-label="${t('web.ai.models')}">${this.settings.models.map(m=>`<option value="${esc(m.id)}" ${m.id===this.selected?'selected':''}>${esc(m.alias)}</option>`).join('')}</select><div class="toolbar"><button type="button" data-ai="add">${t('web.ai.add')}</button><button type="button" data-ai="gemini">${t('web.ai.gemini-preset')}</button><button type="button" data-ai="delete" ${!model?'disabled':''}>${t('web.ai.delete')}</button></div></div><div class="ai-model-editor">${model?`${this.input('alias','alias',model.alias,'text','maxlength="40"')}${this.input('provider','provider',model.provider)}${this.input('url','url',model.url,'url')}${this.input('model','model',model.model)}<label>${t('web.ai.key')}<select data-ai-field="keyID"><option value="">${t('web.ai.no-key')}</option>${this.settings.keys.map(k=>`<option value="${esc(k.id)}" ${k.id===model.keyID?'selected':''}>${esc(k.name)}</option>`).join('')}</select></label><div class="ai-parameters">${this.input('maxTokens','tokens',model.maxTokens,'number','min="1" max="131072" step="1"')}${this.input('temperature','temperature',model.temperature,'number','min="0" max="2" step="0.05"')}</div><label class="check"><input type="checkbox" data-ai-field="conversationOnly" ${model.conversationOnly?"checked":""}>${t('web.ai.conversation-only')}</label><p class="muted">${t('web.ai.conversation-only-help')}</p><details class="ai-voice-output"><summary>${t('web.ai.tts-advanced')}</summary>${this.input('ttsModel','tts-model',model.ttsModel||'')}${this.input('voiceName','voice-name',model.voiceName||'Kore','text','maxlength="40"')}</details>`:`<p>${t('web.ai.empty')}</p>`}</div></div><details class="ai-keys"><summary>${t('web.ai.keys')}</summary><p>${t('web.ai.key-help')}</p><div class="ai-key-list">${this.settings.keys.map(k=>`<div><span>${esc(k.name)}</span><button type="button" data-ai-key-edit="${esc(k.id)}">${t('web.ai.edit')}</button><button type="button" data-ai-key-delete="${esc(k.id)}">${t('web.ai.delete')}</button></div>`).join('')}</div><input type="hidden" data-ai-key-id><label>${t('web.ai.key-name')}<input data-ai-key-name maxlength="40"></label><label for="ai-key-value">${t('web.ai.key-value')}</label><div class="password-input"><input id="ai-key-value" type="password" autocomplete="new-password" spellcheck="false" placeholder="${t('web.ai.key-placeholder')}">${passwordToggle('ai-key-value')}</div><div class="toolbar"><button type="button" data-ai="key-save">${t('web.ai.key-save')}</button><button type="button" data-ai="key-new">${t('web.ai.key-new')}</button></div></details><details class="ai-transfer"><summary>${t('web.ai.transfer')}</summary><p>${t('web.ai.transfer-help')}</p><button type="button" data-ai="export">${t('web.ai.transfer-create')}</button><p data-ai-code></p><label>${t('web.ai.transfer-address')}<input data-ai-transfer-url value="${esc(updateURL)}" type="url" placeholder="${esc(networkConfig.updateAddressHint)}"></label><label>${t('web.ai.transfer-code')}<input data-ai-transfer-code type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false"></label><button type="button" data-ai="import">${t('web.ai.transfer-import')}</button></details><p data-ai-status role="status"></p>`;
     // Replace the delegated listener when repainting this section.
     root.removeEventListener('click',this.click);root.addEventListener('click',this.click);
     root.querySelector<HTMLButtonElement>('[data-ai-voice-help]')!.onclick = () => showVoiceHelp(/Android/i.test(navigator.userAgent));
+    root.querySelector<HTMLButtonElement>('[data-ai-key-help]')!.onclick = () => this.showKeyHelp(updateURL);
     root.onchange=event=>{const el=event.target as HTMLSelectElement;if(el.matches('[data-ai-model-list]')){this.capture();this.selected=el.value;this.paint(updateURL);}};
     root.dataset.updateUrl=updateURL;
   }
+  // The key belongs to the person's Google account, so the steps are theirs;
+  // the game only checks the pasted key, saves it and sets up the Gemini model.
+  private showKeyHelp(updateURL: string) {
+    const android = /Android/i.test(navigator.userAgent);
+    const url = 'https://aistudio.google.com/apikey';
+    const dialog = document.createElement('dialog');
+    dialog.className = 'app-confirm voice-help key-help';
+    dialog.innerHTML = `<h2>${t('web.ai.key_help')}</h2><ol>${[t('web.ai.key_step1'), t('web.ai.key_step2'), t('web.ai.key_step3')].map(step => `<li>${esc(step)}</li>`).join('')}</ol>`
+      + `<p><a href="${url}" ${android ? '' : 'target="_blank" rel="noopener"'}>${url}</a></p>`
+      + `<input type="password" autocomplete="off" spellcheck="false" aria-label="${t('web.ai.key_field')}" placeholder="${t('web.ai.key_field')}">`
+      + `<p class="muted" role="status"></p><div class="ai-help"><button type="button" class="primary" data-key-check>${t('web.ai.key_check')}</button><button type="button" data-key-close>${t('web.ai.voice_close')}</button></div>`;
+    const input = dialog.querySelector('input')!, status = dialog.querySelector('[role="status"]')!;
+    const check = dialog.querySelector<HTMLButtonElement>('[data-key-check]')!;
+    check.onclick = async () => {
+      // Android WebView does not let a page read the clipboard: the field stays for pasting.
+      const secret = input.value.trim() || (await navigator.clipboard?.readText().catch(() => ''))?.trim() || '';
+      if (!secret) { status.textContent = t('web.ai.key_paste'); input.focus(); return; }
+      check.disabled = true;
+      status.textContent = t('web.ai.key_checking');
+      try {
+        await this.rpc('ai-gemini-check', {secret});
+        await this.useGeminiKey(secret);
+        input.value = '';
+        status.textContent = t('web.ai.key_saved');
+        this.paint(updateURL);
+        this.changed();
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : String(error);
+      } finally {
+        check.disabled = false;
+      }
+    };
+    dialog.querySelector<HTMLButtonElement>('[data-key-close]')!.onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  // Saves the checked key and gives it to the Google models that have none, or adds one.
+  private async useGeminiKey(secret: string) {
+    this.capture();
+    const taken = new Set(this.settings.keys.map(k => k.name.toLowerCase()));
+    let name = 'Gemini';
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Gemini ${n}`;
+    const id = await this.rpc<string>('ai-key-save', {id: '', name, secret});
+    this.settings.keys = (await this.rpc<Settings>('ai-settings')).keys;
+    const working = new Set(this.settings.keys.filter(k => k.hasValue && k.id !== id).map(k => k.id));
+    const google = this.settings.models.filter(m => m.url.startsWith('https://generativelanguage.googleapis.com/'));
+    for (const model of google) if (!working.has(model.keyID)) model.keyID = id;
+    if (!google.some(m => m.keyID === id)) {
+      const aliases = new Set(this.settings.models.map(m => m.alias.toLowerCase()));
+      let alias = 'Gemini';
+      for (let n = 2; aliases.has(alias.toLowerCase()); n++) alias = `Gemini ${n}`;
+      const model = {id: crypto.randomUUID(), alias, ...GEMINI, keyID: id, conversationOnly: true};
+      this.settings.models.push(model);
+      this.selected = model.id;
+    }
+    await this.rpc('ai-save', {ai: this.settings});
+  }
+
   private capture() {
     const root=this.root;if(!root)return;
     const field=(name:string)=>root.querySelector<HTMLInputElement|HTMLSelectElement>(`[data-ai-field="${name}"]`)?.value;

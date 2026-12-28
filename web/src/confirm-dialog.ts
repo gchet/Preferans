@@ -1,7 +1,7 @@
 import {t} from './i18n';
 
 // Keep confirmations inside the app instead of exposing the WebView origin.
-export function confirmDialog(message: string, acceptLabel: string, cancelLabel = t('web.confirm.cancel'), acceptClass = 'danger'): Promise<boolean> {
+export function confirmDialog(message: string, acceptLabel: string, cancelLabel = t('web.confirm.cancel'), acceptClass = 'danger', details?: {title: string; text: string}): Promise<boolean> {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog');
     dialog.className = 'app-confirm';
@@ -34,7 +34,18 @@ export function confirmDialog(message: string, acceptLabel: string, cancelLabel 
       resolve(accepted);
     }, {once:true});
     actions.append(cancel, accept);
-    dialog.append(title, text, actions);
+    dialog.append(title, text);
+    if (details) {
+      const section = document.createElement('section');
+      section.className = 'whats-new';
+      const heading = document.createElement('h3');
+      heading.textContent = details.title;
+      const body = document.createElement('p');
+      body.textContent = details.text;
+      section.append(heading, body);
+      dialog.append(section);
+    }
+    dialog.append(actions);
     document.body.append(dialog);
     dialog.showModal();
     cancel.focus();

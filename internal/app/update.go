@@ -29,6 +29,7 @@ type UpdateInfo struct {
 	CanInstall bool   `json:"canInstall"` // Windows: приложение обновляет себя; Android ставит APK через системный установщик
 	APKURL     string `json:"apkUrl,omitempty"`
 	APKSHA256  string `json:"apkSha256,omitempty"`
+	Notes      string `json:"notes,omitempty"` // что нового, на языке интерфейса
 }
 
 type updateState struct {
@@ -70,6 +71,7 @@ func (a *App) CheckUpdate(current string) (*UpdateInfo, error) {
 	info := UpdateInfo{State: updateAvailable, Version: rel.Version, CanInstall: selfInstallable(), APKURL: rel.APKURL, APKSHA256: rel.APKSHA256}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	info.Notes = whatsNew(rel.Notes, a.talkLanguageLocked())
 	if a.update.info.State == updateDownloading || a.update.info.State == updateInstalling {
 		copyInfo := a.update.info
 		return &copyInfo, nil
@@ -109,6 +111,7 @@ func (a *App) SelectUpdate(version string) (*UpdateInfo, error) {
 	info := UpdateInfo{State: updateAvailable, Version: rel.Version, CanInstall: selfInstallable(), APKURL: rel.APKURL, APKSHA256: rel.APKSHA256}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	info.Notes = whatsNew(rel.Notes, a.talkLanguageLocked())
 	if a.update.info.State == updateDownloading || a.update.info.State == updateInstalling {
 		copyInfo := a.update.info
 		return &copyInfo, nil

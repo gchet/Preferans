@@ -226,6 +226,7 @@ interface UpdateInfo {
   canInstall: boolean;
   apkUrl?: string;
   apkSha256?: string;
+  notes?: string;
 }
 const $ = <T extends HTMLElement = HTMLElement>(s: string) =>
   document.querySelector<T>(s)!;
@@ -1700,7 +1701,8 @@ async function openUpdateDialog() {
   }
 }
 async function applyUpdateInfo(info: UpdateInfo, ask: boolean) {
-  if (ask && !(await confirmDialog(t("web.update.prompt", {p0: info.version}), t("web.update.yes"), t("web.update.no"), "primary"))) return;
+  if (ask && !(await confirmDialog(t("web.update.prompt", {p0: info.version}), t("web.update.yes"), t("web.update.no"), "primary",
+    info.notes ? {title: t("web.update.whats_new", {p0: info.version}), text: info.notes} : undefined))) return;
   if (info.canInstall) {
     try {
       await rpc("update-install");

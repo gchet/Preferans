@@ -3626,3 +3626,46 @@ test('the speaker of the talking bot is animated', async ({page}) => {
   await expect(speaker('2')).not.toHaveClass(/speaking/);
   await expect(speaker('1')).not.toHaveClass(/speaking/, {timeout:10_000});
 });
+
+test('a pasted Gemini key is checked, saved and given to a model', async ({page}) => {
+  const checked: string[] = [];
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action === 'ai-gemini-check') {
+      checked.push(body.secret);
+      return route.fulfill({json: body.secret === 'bad' ? {error:'Gemini не принял этот ключ.'} : {data:null}});
+    }
+    await route.continue();
+  });
+  await page.goto(url);
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  await page.getByRole('button',{name:'Инструкция для Gemini ключа'}).click();
+  const dialog = page.locator('dialog.key-help');
+  await expect(dialog.locator('a')).toHaveAttribute('href','https://aistudio.google.com/apikey');
+  await dialog.getByLabel('Ключ Gemini').fill('bad');
+  await dialog.getByRole('button',{name:'Вставить и проверить'}).click();
+  await expect(dialog.getByRole('status')).toContainText('не принял');
+  await dialog.getByLabel('Ключ Gemini').fill('AQ.good-test-key');
+  await dialog.getByRole('button',{name:'Вставить и проверить'}).click();
+  await expect(dialog.getByRole('status')).toContainText('Ключ работает');
+  expect(checked).toEqual(['bad','AQ.good-test-key']);
+  await dialog.getByRole('button',{name:'Закрыть'}).click();
+  await expect(page.locator('[data-ai-model-list] option')).toContainText(['Gemini']);
+});
+
+test('the update question tells what is new', async ({page}) => {
+  await page.addInitScript(() => { (window as unknown as {PreferansAndroid:unknown}).PreferansAndroid = {getVersionName: () => '2.0.1'}; });
+  await page.route('**/api', async route => {
+    if (route.request().postDataJSON().action === 'update-check')
+      return route.fulfill({json:{data:{state:'available', version:'9.9.9', progress:0, canInstall:false, notes:'- Первое\n- Второе'}}});
+    await route.continue();
+  });
+  await page.goto(url);
+  const dialog = page.locator('dialog.app-confirm');
+  await expect(dialog.getByRole('heading', {name:'Что нового в версии 9.9.9:'})).toBeVisible();
+  await expect(dialog.locator('.whats-new p')).toContainText('Второе');
+  await dialog.getByRole('button', {name:'Нет', exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+});
+

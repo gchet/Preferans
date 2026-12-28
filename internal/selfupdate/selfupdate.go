@@ -47,6 +47,7 @@ type Release struct {
 	ExeSHA256 string
 	APKURL    string
 	APKSHA256 string
+	Notes     string // описание выпуска
 }
 
 // Client обращается к GitHub API. Поля API и Repository нужны тестам; AllowHost заменяет проверку адресов загрузки.
@@ -92,6 +93,7 @@ type apiRelease struct {
 	HTMLURL    string `json:"html_url"`
 	Draft      bool   `json:"draft"`
 	Prerelease bool   `json:"prerelease"`
+	Body       string `json:"body"`
 	Assets     []struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
@@ -151,7 +153,7 @@ func (c *Client) parseRelease(ctx context.Context, raw apiRelease) (*Release, er
 	if !validRelease(raw) {
 		return nil, ErrBad
 	}
-	r := &Release{Tag: raw.Tag, Version: strings.TrimPrefix(raw.Tag, "v"), PageURL: raw.HTMLURL}
+	r := &Release{Notes: raw.Body, Tag: raw.Tag, Version: strings.TrimPrefix(raw.Tag, "v"), PageURL: raw.HTMLURL}
 	var sumsURL string
 	for _, a := range raw.Assets {
 		switch a.Name {
