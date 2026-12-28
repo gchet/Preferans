@@ -825,6 +825,31 @@ test('AI conversation settings and Gemini free preset persist',async({page})=>{
   await expect(page.locator('[data-ai-field="voiceName"]')).toHaveValue('Kore');
   await page.screenshot({path:'../.build/ai-conversation-settings.png'});
 });
+test('RHVoice voices setting is on by default and persists',async({page})=>{
+  await page.setViewportSize({width:1100,height:800});
+  await page.goto(url);
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  const rhVoice=page.locator('[data-ai-rhvoice]');
+  await expect(rhVoice).toBeVisible();
+  await expect(rhVoice).toBeChecked();
+  await rhVoice.uncheck();
+  await expect(rhVoice).toBeEnabled();
+  await saveSettings(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  await expect(page.locator('[data-ai-rhvoice]')).not.toBeChecked();
+  await page.locator('[data-ai-rhvoice]').check();
+  await expect(page.locator('[data-ai-rhvoice]')).toBeEnabled();
+  await saveSettings(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
+  await expect(page.locator('[data-ai-rhvoice]')).toBeChecked();
+});
 test('bot names and voices are edited in the bots dialog',async({page})=>{
   await page.setViewportSize({width:1100,height:800});
   await page.goto(url);
@@ -841,11 +866,15 @@ test('bot names and voices are edited in the bots dialog',async({page})=>{
   await page.getByRole('tab',{name:'ИИ боты',exact:true}).click();
   const row=page.locator('#settings-ai .update-row');
   await expect(row.locator('[data-ai-conversation]')).toBeVisible();
+  await expect(row.locator('[data-ai-rhvoice]')).toBeVisible();
+  await expect(row.locator('[data-ai-rhvoice]')).toBeChecked();
   const open=row.getByRole('button',{name:'Боты',exact:true});
   await expect(open).toBeVisible();
   const checkboxBox=await row.locator('[data-ai-conversation]').boundingBox();
+  const rhVoiceBox=await row.locator('[data-ai-rhvoice]').boundingBox();
   const buttonBox=await open.boundingBox();
-  expect(buttonBox!.x).toBeGreaterThan(checkboxBox!.x);
+  expect(rhVoiceBox!.x).toBeGreaterThan(checkboxBox!.x);
+  expect(buttonBox!.x).toBeGreaterThan(rhVoiceBox!.x);
   await open.click();
   const dialog=page.locator('dialog.bots-dialog');
   await expect(dialog).toBeVisible();

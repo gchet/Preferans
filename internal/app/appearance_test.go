@@ -60,3 +60,62 @@ func TestToothStyleValidation(t *testing.T) {
 		t.Fatal("unknown tooth style accepted")
 	}
 }
+
+type rhVoiceTestSpeech struct {
+	voiceListSpeech
+	enabled bool
+	calls   int
+}
+
+func (s *rhVoiceTestSpeech) SetRHVoice(enabled bool) {
+	s.enabled = enabled
+	s.calls++
+}
+
+func TestRHVoicePreferenceDefaultPersistenceAndSpeech(t *testing.T) {
+	dir := t.TempDir()
+	a := New(dir)
+	if !a.appearance.rhVoiceOn() {
+		t.Fatal("RHVoice voices must be enabled by default")
+	}
+	fake := &rhVoiceTestSpeech{voiceListSpeech: voiceListSpeech{"ru": "ru-1\tИрина\n"}}
+	a.SetSystemSpeech(fake)
+	if !fake.enabled || fake.calls != 1 {
+		t.Fatalf("SetSystemSpeech enabled=%v calls=%d", fake.enabled, fake.calls)
+	}
+	off := false
+	if err := a.SetAppearance(Appearance{Deck: "atlas", Size: "normal", RHVoice: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.enabled || fake.calls != 2 {
+		t.Fatalf("turning RHVoice off: enabled=%v calls=%d", fake.enabled, fake.calls)
+	}
+	if err := a.SetAppearance(Appearance{Deck: "atlas", Size: "normal", RHVoice: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("same preference changed speech again: calls=%d", fake.calls)
+	}
+	next := &rhVoiceTestSpeech{voiceListSpeech: voiceListSpeech{"ru": "ru-1\tИрина\n"}}
+	a.SetSystemSpeech(next)
+	if next.enabled || next.calls != 1 {
+		t.Fatalf("new synthesizer got enabled=%v calls=%d", next.enabled, next.calls)
+	}
+	a.Close()
+
+	b := New(dir)
+	if b.appearance.rhVoiceOn() || b.Status().Appearance.RHVoice == nil || *b.Status().Appearance.RHVoice {
+		t.Fatalf("RHVoice preference was not restored: %+v", b.Status().Appearance)
+	}
+	on := true
+	if err := b.SetAppearance(Appearance{Deck: "atlas", Size: "normal", RHVoice: &on}); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+
+	c := New(dir)
+	defer c.Close()
+	if !c.appearance.rhVoiceOn() || c.Status().Appearance.RHVoice == nil || !*c.Status().Appearance.RHVoice {
+		t.Fatalf("enabled RHVoice preference was not restored: %+v", c.Status().Appearance)
+	}
+}

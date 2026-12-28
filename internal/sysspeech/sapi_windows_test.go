@@ -33,3 +33,52 @@ func TestSynthesize(t *testing.T) {
 	}
 	t.Logf("en voices:\n%sru=%v uk=%v", voices, s.HasVoice("ru"), s.HasVoice("uk"))
 }
+
+func TestIsRHVoiceToken(t *testing.T) {
+	if !isRHVoiceToken(`HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\TokenEnums\RHVoice\Irina`) {
+		t.Fatal("RHVoice token id not recognized")
+	}
+	if !isRHVoiceToken(`HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\tokenenums\rhvoice\aleksandr`) {
+		t.Fatal("RHVoice token id recognition is case-sensitive")
+	}
+	if isRHVoiceToken(`HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices\Tokens\MSTTS_V110_ruRU_IrinaM`) {
+		t.Fatal("system token mistaken for RHVoice")
+	}
+}
+
+func TestRHVoiceVoicesWhenInstalled(t *testing.T) {
+	s := New()
+	withRH := s.Voices("ru")
+	if withRH == "" {
+		t.Skip("no Russian system voices")
+	}
+	hasRHVoice := false
+	for _, line := range strings.Split(withRH, "\n") {
+		id, _, _ := strings.Cut(line, "\t")
+		if isRHVoiceToken(id) {
+			hasRHVoice = true
+		}
+	}
+	if !hasRHVoice {
+		t.Skip("RHVoice has no Russian voices")
+	}
+	for _, line := range strings.Split(withRH, "\n") {
+		id, _, _ := strings.Cut(line, "\t")
+		if id != "" && !isRHVoiceToken(id) {
+			t.Fatalf("enabled RHVoice returned a non-RHVoice token: %q", id)
+		}
+	}
+	// Enabled mode must synthesize with the selected RHVoice voice.
+	first, _, _ := strings.Cut(strings.SplitN(withRH, "\n", 2)[0], "\t")
+	wav, err := s.Synthesize("Привет за столом.", "ru", first, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wav) < 10_000 || string(wav[:4]) != "RIFF" {
+		t.Fatalf("bad RHVoice WAV of %d bytes", len(wav))
+	}
+	s.SetRHVoice(false)
+	if s.Voices("ru") == "" {
+		t.Fatal("disabled RHVoice left no Russian voice")
+	}
+}

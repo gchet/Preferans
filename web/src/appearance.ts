@@ -11,6 +11,7 @@ export interface Appearance {
   passPriceHint?: boolean;
   poolDots?: boolean;
   showVoiceText?: boolean;
+  rhVoice?: boolean;
   botReplies?: '' | 'addressed' | 'rare';
   logHeard?: boolean;
   shortPauseSec?: number;

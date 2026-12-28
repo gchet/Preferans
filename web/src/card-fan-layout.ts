@@ -12,13 +12,13 @@ export function fitCardFans() {
     const four = !!field.querySelector('.player-top');
     const sideHeight = four ? c.sideHeightScaleFour : c.sideHeightScaleThree;
     const step = Math.max(c.cardStairMinPx, Math.min(innerWidth * c.cardStairViewportRatio, c.cardStairMaxPx));
-    const tray = document.querySelector<HTMLElement>('.discard-tray, .discard-tray-spacer');
-    const reserved = (tray?.getBoundingClientRect().height || 0) + (tray ? c.discardGapPx : 0);
+    // The discard tray (12-card hand) is deliberately not subtracted: it sits in the
+    // middle, between the side seats, so cards keep the same size before and after it.
     // Reserve four suit rows, six stair steps and three gaps for every deal.
     // The bottom hand needs 1.12h. Measure chrome instead of assuming its size.
     // The whole side seat is lowered, including its labels and turn frame;
     // its measured top already includes that offset.
-    const available = handArea.getBoundingClientRect().bottom - sideCards.getBoundingClientRect().top - reserved;
+    const available = handArea.getBoundingClientRect().bottom - sideCards.getBoundingClientRect().top;
     const infoHeight = document.querySelector<HTMLElement>('.hand-label > strong')?.getBoundingClientRect().height || 0;
     const height = Math.max(c.cardMinHeightPx, Math.min(innerWidth * c.cardViewportWidthRatio, c.cardMaxHeightPx, (available - c.layoutVerticalReservePx - 6 * step) / (sideHeight + c.ownCardScale), (available - c.layoutVerticalReservePx - 6 * step - infoHeight) / sideHeight));
     document.body.style.setProperty('--fitted-card-h', `${height}px`);

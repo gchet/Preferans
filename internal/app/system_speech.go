@@ -15,6 +15,12 @@ type SystemSpeech interface {
 	Synthesize(text, language, voice string, variant int) ([]byte, error)
 }
 
+// rhVoiceSpeech is implemented by system synthesizers that can explicitly pick
+// RHVoice voices. Without it the synthesizer keeps using the system default.
+type rhVoiceSpeech interface {
+	SetRHVoice(enabled bool)
+}
+
 // AIVoiceOption is one system voice that can be assigned to a bot.
 type AIVoiceOption struct {
 	ID   string `json:"id"`
@@ -29,8 +35,12 @@ type AIVoiceOptions struct {
 // SetSystemSpeech is called by the shell that runs the application.
 func (a *App) SetSystemSpeech(s SystemSpeech) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.speech = s
+	enabled := a.appearance.rhVoiceOn()
+	a.mu.Unlock()
+	if speech, ok := s.(rhVoiceSpeech); ok {
+		speech.SetRHVoice(enabled)
+	}
 }
 
 // AIVoiceOptions lists the system voices available to the bots in the effective

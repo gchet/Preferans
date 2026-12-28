@@ -1486,12 +1486,14 @@ async function autosaveSettings() {
         const serviceCode = String(d.get("room-service-url") || "").trim();
         if (form.querySelector("[name=room-service-url]") && serviceCode !== (appearance.roomServiceURL || "")) await rpc("room-service", {url: serviceCode});
         await saveTypedName();
+        const rhVoice = form.querySelector<HTMLInputElement>("#settings-ai [data-ai-rhvoice]");
         await rpc("appearance", {
           appearance: {
             ...appearance,
             localOnly: d.has("local-only"),
             passPriceHint: d.has("pass-price-hint"),
             showVoiceText: d.has("voice-text"),
+            rhVoice: rhVoice ? rhVoice.checked : appearance.rhVoice !== false,
             botReplies: String(d.get("bot-replies") || "") as Appearance["botReplies"],
             logHeard: d.has("log-heard"),
             poolDots: d.has("pool-dots"),
@@ -1522,7 +1524,18 @@ async function autosaveSettings() {
     settingsSaving = false;
   }
 }
-const aiUI=new AIBotsUI(rpc,()=>void refresh());
+const aiUI=new AIBotsUI(rpc,()=>void refresh(),{
+  enabled:()=>appearance.rhVoice!==false,
+  save:async enabled=>{
+    const previous=appearance.rhVoice;
+    applyAppearance({...appearance,rhVoice:enabled});
+    try{
+      await rpc("appearance",{appearance:{...appearance,rhVoice:enabled}});
+      applyAppearance({...appearance,rhVoice:enabled});
+    }
+    catch(error){applyAppearance({...appearance,rhVoice:previous});throw error;}
+  },
+});
 const aiReviewUI=new AIReviewUI(rpc,()=>void refresh());
 const debugBotUI=new DebugBotUI(rpc,c=>card(c).replace('<button','<div').replace('</button>','</div>'),option=>{
   if(option.action==='claim')return t('web.debug.claim',{p0:option.tricks ?? 0});
@@ -2263,6 +2276,7 @@ document.addEventListener("submit", (e) => {
         await rpc('command', {command:{id:crypto.randomUUID(),revision:status.view.revision,round:status.view.round,action:'rules',rules:tableRules,target}});
       }
       await saveTypedName();
+      const rhVoice = document.querySelector<HTMLInputElement>('#settings-ai [data-ai-rhvoice]');
       await rpc("appearance", {
         appearance: {
           language,
@@ -2273,6 +2287,7 @@ document.addEventListener("submit", (e) => {
           debugPlay: d.has("debug-play"),
           passPriceHint: d.has("pass-price-hint"),
           showVoiceText: d.has("voice-text"),
+          rhVoice: rhVoice ? rhVoice.checked : appearance.rhVoice !== false,
           botReplies: String(d.get("bot-replies") || "") as Appearance["botReplies"],
           logHeard: d.has("log-heard"),
           poolDots: d.has("pool-dots"),

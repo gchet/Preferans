@@ -29,6 +29,7 @@ type SystemSpeech interface {
 	HasVoice(language string) bool
 	Voices(language string) string
 	Synthesize(text, language, voice string, variant int) ([]byte, error)
+	SetRHVoice(enabled bool)
 }
 
 var systemSpeech SystemSpeech

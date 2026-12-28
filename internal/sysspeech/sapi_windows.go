@@ -32,9 +32,10 @@ var languageIDs = map[string][]string{"ru": {"419"}, "uk": {"422"}, "en": {"409"
 
 // Speech is safe for concurrent use.
 type Speech struct {
-	mu    sync.Mutex // one COM call at a time
-	known map[string]voiceCheck
-	lists map[string]voiceListCheck
+	mu      sync.Mutex // one COM call at a time
+	rhVoice bool       // prefer RHVoice tokens when installed
+	known   map[string]voiceCheck
+	lists   map[string]voiceListCheck
 }
 
 type voiceCheck struct {
@@ -54,7 +55,20 @@ type voiceListCheck struct {
 
 // New returns the synthesizer of this system.
 func New() *Speech {
-	return &Speech{known: map[string]voiceCheck{}, lists: map[string]voiceListCheck{}}
+	return &Speech{rhVoice: true, known: map[string]voiceCheck{}, lists: map[string]voiceListCheck{}}
+}
+
+// SetRHVoice enables an explicit search for the RHVoice SAPI 5 voices. When
+// they are absent the synthesizer falls back to the usual OneCore/SAPI list.
+func (s *Speech) SetRHVoice(enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rhVoice == enabled {
+		return
+	}
+	s.rhVoice = enabled
+	s.known = map[string]voiceCheck{}
+	s.lists = map[string]voiceListCheck{}
 }
 
 // com runs fn on a thread of its own with COM initialised; the thread ends with the goroutine.
@@ -84,50 +98,98 @@ func create(id string) (*ole.IDispatch, error) {
 	return unknown.QueryInterface(ole.IID_IDispatch)
 }
 
-// tokens lists the installed voices of a language; the caller releases them.
-func tokens(language string) []*ole.IDispatch {
+// RHVoice registers its SAPI 5 token enumerator under
+// Voices\TokenEnums\RHVoice; the generated token ids contain that path.
+const rhVoiceTokenPath = `\tokenenums\rhvoice\`
+
+func isRHVoiceToken(id string) bool {
+	return strings.Contains(strings.ToLower(id), rhVoiceTokenPath)
+}
+
+// enumerateTokens lists the voices of a category for a language; the caller releases them.
+func enumerateTokens(category, language string) []*ole.IDispatch {
 	var out []*ole.IDispatch
-	for _, category := range []string{oneCoreVoices, sapiVoices} {
-		for _, lcid := range languageIDs[language] {
-			func() {
-				c, err := create("SAPI.SpObjectTokenCategory")
-				if err != nil {
-					return
+	for _, lcid := range languageIDs[language] {
+		func() {
+			c, err := create("SAPI.SpObjectTokenCategory")
+			if err != nil {
+				return
+			}
+			defer c.Release()
+			if _, err = oleutil.CallMethod(c, "SetId", category, false); err != nil {
+				return
+			}
+			v, err := oleutil.CallMethod(c, "EnumerateTokens", "Language="+lcid, "")
+			if err != nil {
+				return
+			}
+			list := v.ToIDispatch()
+			defer list.Release()
+			n, err := oleutil.GetProperty(list, "Count")
+			if err != nil {
+				return
+			}
+			for i := range int(n.Val) {
+				if item, err := oleutil.CallMethod(list, "Item", i); err == nil {
+					out = append(out, item.ToIDispatch())
 				}
-				defer c.Release()
-				if _, err = oleutil.CallMethod(c, "SetId", category, false); err != nil {
-					return
-				}
-				v, err := oleutil.CallMethod(c, "EnumerateTokens", "Language="+lcid, "")
-				if err != nil {
-					return
-				}
-				list := v.ToIDispatch()
-				defer list.Release()
-				n, err := oleutil.GetProperty(list, "Count")
-				if err != nil {
-					return
-				}
-				for i := range int(n.Val) {
-					if item, err := oleutil.CallMethod(list, "Item", i); err == nil {
-						out = append(out, item.ToIDispatch())
-					}
-				}
-			}()
-		}
-		if len(out) > 0 {
-			break // the same voices are often listed in both categories
-		}
+			}
+		}()
 	}
+	return out
+}
+
+func sortTokens(list []*ole.IDispatch) {
 	// Voices, default seat picks and the UI list share one stable order.
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := voiceEntryOf(out[i]), voiceEntryOf(out[j])
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := voiceEntryOf(list[i]), voiceEntryOf(list[j])
 		if !strings.EqualFold(a.name, b.name) {
 			return strings.ToLower(a.name) < strings.ToLower(b.name)
 		}
 		return a.id < b.id
 	})
-	return out
+}
+
+// tokens lists the installed voices of a language; the caller releases them.
+// With RHVoice enabled, its own SAPI voices are tried before the system ones.
+func (s *Speech) tokens(language string) []*ole.IDispatch {
+	var prepared []*ole.IDispatch
+	if s.rhVoice {
+		prepared = enumerateTokens(sapiVoices, language)
+		chosen := map[*ole.IDispatch]bool{}
+		var filtered []*ole.IDispatch
+		for _, token := range prepared {
+			if isRHVoiceToken(voiceEntryOf(token).id) {
+				filtered = append(filtered, token)
+				chosen[token] = true
+			}
+		}
+		if len(filtered) > 0 {
+			for _, token := range prepared {
+				if !chosen[token] {
+					token.Release()
+				}
+			}
+			sortTokens(filtered)
+			return filtered
+		}
+	}
+	oneCore := enumerateTokens(oneCoreVoices, language)
+	if len(oneCore) > 0 {
+		releaseTokens(prepared)
+		sortTokens(oneCore)
+		return oneCore
+	}
+	if len(prepared) > 0 {
+		sortTokens(prepared)
+		return prepared
+	}
+	sapi := enumerateTokens(sapiVoices, language)
+	if len(sapi) > 0 {
+		sortTokens(sapi)
+		return sapi
+	}
+	return nil
 }
 
 func releaseTokens(list []*ole.IDispatch) {
@@ -164,11 +226,14 @@ func voiceEntryOf(token *ole.IDispatch) voiceEntry {
 		id = variantString(token, "", "Id")
 	}
 	name := variantString(token, "GetDescription", "Description")
-	if name == "" {
-		name = id
-	}
 	if id == "" {
 		id = name
+	}
+	if name == "" || strings.EqualFold(name, id) {
+		name = id
+		if i := strings.LastIndexAny(name, `\/`); i >= 0 && i+1 < len(name) {
+			name = name[i+1:]
+		}
 	}
 	return voiceEntry{id: voiceTextReplacer.Replace(id), name: voiceTextReplacer.Replace(name)}
 }
@@ -180,7 +245,7 @@ func (s *Speech) voiceListLocked(language string) []voiceEntry {
 	}
 	var found []voiceEntry
 	_ = com(func() error {
-		list := tokens(language)
+		list := s.tokens(language)
 		defer releaseTokens(list)
 		seen := map[string]bool{}
 		for _, token := range list {
@@ -247,7 +312,7 @@ func (s *Speech) Synthesize(text, language, voice string, variant int) ([]byte, 
 	variant = max(variant, 0)
 	voice = strings.TrimSpace(voice)
 	err = com(func() error {
-		list := tokens(language)
+		list := s.tokens(language)
 		defer releaseTokens(list)
 		if len(list) == 0 {
 			return errors.New("no system voice for " + language)

@@ -24,6 +24,7 @@ type Appearance struct {
 	PassPriceHint  *bool           `json:"passPriceHint,omitempty"`
 	PoolDots       *bool           `json:"poolDots,omitempty"`      // пуля и гора нарастающим итогом через точку; пусто — включено
 	ShowVoiceText  bool            `json:"showVoiceText,omitempty"` // bot remarks also shown as text
+	RHVoice        *bool           `json:"rhVoice,omitempty"`       // prefer RHVoice voices when installed; empty means on
 	BotReplies     string          `json:"botReplies,omitempty"`    // which phrases the bots answer: "", "addressed", "rare"
 	LogHeard       bool            `json:"logHeard,omitempty"`      // what the bots heard goes to the log
 	BotBidRisk     *float64        `json:"botBidRisk,omitempty"`    // насколько агрессивно торгуются боты этого ведущего; пусто — 0.05
@@ -54,6 +55,8 @@ type Appearance struct {
 func (p Appearance) deepSleepOn() bool { return p.DeepSleep == nil || *p.DeepSleep }
 
 func (p Appearance) autoUpdateOn() bool { return p.AutoUpdate == nil || *p.AutoUpdate }
+
+func (p Appearance) rhVoiceOn() bool { return p.RHVoice == nil || *p.RHVoice }
 
 func (a *App) SetName(name string) error {
 	name = strings.TrimSpace(name)
@@ -151,6 +154,7 @@ func (a *App) SetAppearance(p Appearance) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	previousRHVoice := a.appearance.rhVoiceOn()
 	if p.Name == "" {
 		p.Name = a.appearance.Name
 	}
@@ -204,6 +208,11 @@ func (a *App) SetAppearance(p Appearance) error {
 		}
 	}
 	a.appearance = p
+	if p.rhVoiceOn() != previousRHVoice {
+		if speech, ok := a.speech.(rhVoiceSpeech); ok {
+			speech.SetRHVoice(p.rhVoiceOn())
+		}
+	}
 	if p.DealSaveMode == "off" && a.saved.Deal != nil && a.saved.State != nil {
 		sv := a.saved
 		sv.Deal = nil

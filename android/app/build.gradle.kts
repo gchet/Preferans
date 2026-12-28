@@ -30,4 +30,7 @@ android {
     sourceSets.getByName("main").assets.srcDir(generatedLocaleAssets)
 }
 tasks.named("preBuild") { dependsOn(copySharedLocales) }
-dependencies { implementation(files("libs/preferans.aar")) }
+dependencies {
+    implementation(files("libs/preferans.aar"))
+    testImplementation("junit:junit:4.13.2")
+}
