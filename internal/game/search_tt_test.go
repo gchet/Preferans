@@ -297,11 +297,44 @@ func TestSamplerWeights(t *testing.T) {
 	}
 }
 
+// TestBotCommandAllPassFallback checks that the rule bot, used when the search has no
+// time to finish a single sampled deal, follows the same trick-avoiding habits as the
+// all-pass tie-break instead of blindly playing the lowest card.
+func TestBotCommandAllPassFallback(t *testing.T) {
+	c := func(suit, rank int) Card { return Card(suit*8 + rank) }
+	play := func(v View) Card {
+		v.AllPass = true
+		v.Actions = []string{"play"}
+		command := BotCommand(v)
+		if command.Action != "play" || len(command.Cards) != 1 {
+			t.Fatalf("unexpected command %+v", command)
+		}
+		return command.Cards[0]
+	}
+	// Void in the led suit: dump the highest card, not the lowest.
+	void := View{Trick: []Play{{Seat: 0, Card: c(0, 3)}, {Seat: 1, Card: c(0, 5)}},
+		Hand: []Card{c(1, 0), c(2, 7)}, Legal: []Card{c(1, 0), c(2, 7)}}
+	if got := play(void); got != c(2, 7) {
+		t.Fatalf("all-pass void dump chose %v, want the ace", got)
+	}
+	// Following under: get rid of the highest card that still does not take the trick.
+	follow := View{Trick: []Play{{Seat: 0, Card: c(0, 5)}},
+		Hand: []Card{c(0, 2), c(0, 4)}, Legal: []Card{c(0, 2), c(0, 4)}}
+	if got := play(follow); got != c(0, 4) {
+		t.Fatalf("all-pass follow chose %v, want the higher safe card", got)
+	}
+	// Leading: the lowest card.
+	lead := View{Hand: []Card{c(0, 0), c(1, 7)}, Legal: []Card{c(0, 0), c(1, 7)}}
+	if got := play(lead); got != c(0, 0) {
+		t.Fatalf("all-pass lead chose %v, want the lowest card", got)
+	}
+}
+
 // TestSearchPrefersTieBreak checks how equally valued moves are chosen between: low to win
 // tricks, high dumps and low leads to lose them.
 func TestSearchPrefersTieBreak(t *testing.T) {
 	c := func(suit, rank int) Card { return Card(suit*8 + rank) }
-	prefers := func(v View, a, b Card) bool { return searchPrefers(v, a, b, false) }
+	prefers := func(v View, a, b Card) bool { return searchPrefers(v, a, b, false, nil) }
 	allPass := View{AllPass: true, Trick: []Play{{Seat: 0, Card: c(0, 3)}, {Seat: 1, Card: c(0, 5)}}}
 	// void in the lead suit: the ace of another suit is dumped, not the seven
 	if !prefers(allPass, c(1, 7), c(2, 0)) || prefers(allPass, c(2, 0), c(1, 7)) {
@@ -343,7 +376,43 @@ func TestSearchPrefersTieBreak(t *testing.T) {
 		t.Fatal("misere defender: play low")
 	}
 	// the old habit, kept for comparisons: low when following, even in all-pass deals
-	if !searchPrefers(allPass, c(1, 0), c(1, 7), true) || searchPrefers(allPass, c(1, 7), c(1, 0), true) {
+	if !searchPrefers(allPass, c(1, 0), c(1, 7), true, nil) || searchPrefers(allPass, c(1, 7), c(1, 0), true, nil) {
 		t.Fatal("legacy tie-break: play low")
+	}
+}
+
+// TestSearchPrefersTouchingCardsChooseRandomly checks that a run of touching cards in one
+// suit is treated as interchangeable (random choice), but only within the same take/safe
+// group: a card that takes the trick must still lose to one that does not.
+func TestSearchPrefersTouchingCardsChooseRandomly(t *testing.T) {
+	c := func(suit, rank int) Card { return Card(suit*8 + rank) }
+	lead := View{AllPass: true, Hand: []Card{c(0, 1), c(0, 2), c(0, 3)}}
+	seen := map[Card]int{}
+	for seed := int64(0); seed < 100; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		order := choicePriorities(lead.Hand, rng)
+		best := lead.Hand[0]
+		for _, card := range lead.Hand[1:] {
+			if searchPrefers(lead, card, best, false, &order) {
+				best = card
+			}
+		}
+		seen[best]++
+	}
+	for _, card := range lead.Hand {
+		if seen[card] == 0 {
+			t.Fatalf("touching run never chose %v: %v", card, seen)
+		}
+	}
+	// Following on a lead of the eight: the seven and eight are both safe and random, but
+	// the nine takes the trick and must never be preferred to either of them.
+	follow := View{AllPass: true, Hand: []Card{c(0, 0), c(0, 1), c(0, 2)},
+		Trick: []Play{{Seat: 0, Card: c(0, 1)}}}
+	order := choicePriorities(follow.Hand, rand.New(rand.NewSource(1)))
+	if searchPrefers(follow, c(0, 2), c(0, 1), false, &order) || searchPrefers(follow, c(0, 2), c(0, 0), false, &order) {
+		t.Fatal("a touching card that takes the trick must not be preferred to a safe one")
+	}
+	if !searchPrefers(follow, c(0, 1), c(0, 0), false, &order) && !searchPrefers(follow, c(0, 0), c(0, 1), false, &order) {
+		t.Fatal("safe touching cards should be ordered one way or the other")
 	}
 }

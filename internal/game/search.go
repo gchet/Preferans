@@ -172,9 +172,15 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 	if !ok {
 		return command, stats
 	}
-	if options.ClaimAll && !v.ClaimRejected && hasAction(v, "claim") && botClaimsAll(v, sampler.unknown) {
-		stats.Elapsed = time.Since(start)
-		return Command{ID: ID(), Seat: v.Seat, Round: v.Round, Revision: v.Revision, Action: "claim", Tricks: 10 - v.TrickNo}, stats
+	if options.ClaimAll && !v.ClaimRejected && hasAction(v, "claim") {
+		tricks, ok := 10-v.TrickNo, botClaimsAll(v, sampler.unknown)
+		if !ok {
+			tricks, ok = botClaimValue(ctx, v)
+		}
+		if ok {
+			stats.Elapsed = time.Since(start)
+			return Command{ID: ID(), Seat: v.Seat, Round: v.Round, Revision: v.Revision, Action: "claim", Tricks: tricks}, stats
+		}
 	}
 	if len(v.Legal) < 2 {
 		return command, stats
@@ -306,11 +312,12 @@ func SearchBotCommand(ctx context.Context, situation BotSituation, options Searc
 		}
 	}
 	if stats.Samples > 0 {
+		order := choicePriorities(v.Legal, rng)
 		best := 0
 		for i := 1; i < len(totals); i++ {
 			if totals[i] > totals[best]+1e-9 {
 				best = i
-			} else if math.Abs(totals[i]-totals[best]) < 1e-9 && searchPrefers(v, v.Legal[i], v.Legal[best], options.LegacyTie) {
+			} else if math.Abs(totals[i]-totals[best]) < 1e-9 && searchPrefers(v, v.Legal[i], v.Legal[best], options.LegacyTie, &order) {
 				best = i
 			}
 		}
@@ -611,6 +618,51 @@ func (p *searchPosition) reduceMoves(moves uint32, rep *[32]Card) uint32 {
 	return kept
 }
 
+// touchingInHand says whether a and b are cards of one suit with no rank missing
+// between them in the player's hand. Such cards are interchangeable: whatever is
+// discarded or played from the run leaves the same cards relative to every other
+// remaining card.
+func touchingInHand(hand []Card, a, b Card) bool {
+	if a == b || a.Suit() != b.Suit() {
+		return false
+	}
+	lo, hi := a.Rank(), b.Rank()
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	var ranks uint8
+	for _, card := range hand {
+		if card.Suit() == a.Suit() {
+			ranks |= 1 << card.Rank()
+		}
+	}
+	if ranks&(1<<a.Rank()) == 0 || ranks&(1<<b.Rank()) == 0 {
+		return false
+	}
+	for rank := lo + 1; rank < hi; rank++ {
+		if ranks&(1<<rank) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// choicePriorities draws a random order for the legal cards of one decision. It is
+// used only between touching cards of one suit, which are interchangeable in play:
+// choosing between them at random keeps the visible card from giving the rest of
+// the run away, and gives every card of the run the same chance.
+func choicePriorities(cards []Card, rng *rand.Rand) [32]uint64 {
+	var order [32]uint64
+	for _, card := range cards {
+		if rng != nil {
+			order[card] = rng.Uint64()
+		} else {
+			order[card] = rand.Uint64()
+		}
+	}
+	return order
+}
+
 // searchPrefers says whether card a is the better choice than card b among moves that the
 // search valued equally. The search treats every sampled deal as fully known, so many moves
 // tie, and the tie is broken by habit:
@@ -618,14 +670,20 @@ func (p *searchPosition) reduceMoves(moves uint32, rep *[32]Card) uint32 {
 //   - to lose tricks (all-pass deals, and the declarer of a misere): lead the lowest card;
 //     when following, prefer a card that does not take the trick, and the highest such card,
 //     since the high cards are the danger later; when void, dump the highest card; when every
-//     card takes the trick, play the lowest.
-func searchPrefers(v View, a, b Card, legacy bool) bool {
+//     card takes the trick, play the lowest. Cards of one suit that touch in the hand (a run
+//     with no gaps, such as 9-10-J-Q) are interchangeable when they also agree on taking the
+//     trick, so between them the order is random.
+func searchPrefers(v View, a, b Card, legacy bool, order *[32]uint64) bool {
 	leading := len(v.Trick) == 0
 	loseTricks := !legacy && (v.AllPass || (v.Contract != nil && v.Contract.Misere && v.Turn == v.Declarer))
 	if !loseTricks {
 		return (leading && a.Rank() > b.Rank()) || (!leading && a.Rank() < b.Rank())
 	}
+	randomBetween := func() bool { return order != nil && order[a] > order[b] }
 	if leading {
+		if touchingInHand(v.Hand, a, b) {
+			return randomBetween()
+		}
 		return a.Rank() < b.Rank()
 	}
 	lead := v.Trick[0].Card.Suit()
@@ -638,6 +696,9 @@ func searchPrefers(v View, a, b Card, legacy bool) bool {
 	takes := func(card Card) bool { return card.Suit() == lead && card.Rank() > top }
 	if takes(a) != takes(b) {
 		return !takes(a)
+	}
+	if touchingInHand(v.Hand, a, b) {
+		return randomBetween()
 	}
 	if takes(a) {
 		return a.Rank() < b.Rank()

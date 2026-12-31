@@ -2,8 +2,7 @@ package game
 
 import "testing"
 
-// With closed defence a human defender keeps his own hand, but a bot hand the dealer
-// inspected and whisted on is played by the dealer.
+// With closed defence the hand the dealer inspected and whisted on is played by the dealer.
 func TestDealerPlaysInspectedBotHandInClosedWhist(t *testing.T) {
 	for _, index := range []int{0, 1} {
 		for _, open := range []bool{false, true} {
@@ -33,17 +32,23 @@ func TestDealerPlaysInspectedBotHandInClosedWhist(t *testing.T) {
 			}
 		}
 	}
-	// A human defender plays his own hand in closed defence.
-	s := dealerWhistChoice(t, 7)
-	s = step(t, s, s.Dealer, "dealer-first", nil)
-	s = step(t, s, s.Dealer, "whist", nil)
-	s = step(t, s, s.Dealer, "closed", nil)
-	s.Turn = s.Defenders[0]
-	if s.Actor() != s.Defenders[0] {
-		t.Fatal("human defender lost his hand in closed defence")
+	// The same when a person held the chosen hand; the other defender keeps his own.
+	for _, index := range []int{0, 1} {
+		s := dealerWhistChoice(t, 7)
+		chosen, other := s.Defenders[index], s.Defenders[1-index]
+		s = step(t, s, s.Dealer, []string{"dealer-first", "dealer-second"}[index], nil)
+		s = step(t, s, s.Dealer, "whist", nil)
+		s = step(t, s, s.Dealer, "closed", nil)
+		s.Turn = chosen
+		if s.Actor() != s.Dealer || len(s.View(chosen).Actions) != 0 {
+			t.Fatalf("index=%d: the person kept the hand the dealer whisted on", index)
+		}
+		s.Turn = other
+		if s.Actor() != other {
+			t.Fatalf("index=%d: the other defender lost his hand", index)
+		}
 	}
 }
-
 // A whole closed-defence deal where the dealer whisted on a bot hand: the dealer must play that hand to the end.
 func TestDealerPlaysInspectedBotHandWholeDeal(t *testing.T) {
 	for deal := 0; deal < 20; deal++ {

@@ -85,9 +85,22 @@ func BotCommand(v View) Command {
 		c.Action = "play"
 		if len(v.Legal) > 0 {
 			best := v.Legal[0]
-			for _, x := range v.Legal {
-				if x.Rank() < best.Rank() {
-					best = x
+			if v.AllPass {
+				// Raspasy minimises tricks, so the rule fallback follows the same habits as
+				// the search tie-break: lead low, get rid of the highest safe card when
+				// following, dump the highest card when void. Touching cards of one suit
+				// are interchangeable, so a random one is chosen.
+				order := choicePriorities(v.Legal, nil)
+				for _, x := range v.Legal[1:] {
+					if searchPrefers(v, x, best, false, &order) {
+						best = x
+					}
+				}
+			} else {
+				for _, x := range v.Legal {
+					if x.Rank() < best.Rank() {
+						best = x
+					}
 				}
 			}
 			c.Cards = []Card{best}

@@ -7,6 +7,7 @@ import (
 	"preferans/config"
 	"preferans/internal/game"
 	"preferans/locales"
+	"slices"
 	"time"
 )
 
@@ -82,9 +83,9 @@ func localSearchOptions(seed int64, ownWhist bool, bidRisk float64) game.SearchO
 		// Measured on 600 paired deals: -0.006 ± 0.019 points per deal, +0.003 ± 0.002 on
 		// deals with a contract.
 		Escape: true,
-		// When its own cards make every remaining trick unavoidable, the declarer proposes
-		// a claim instead of playing the deal out: the search would only confirm what the
-		// cards already say. Once per deal, a refusal is not repeated (ClaimRejected).
+		// The declarer proposes a claim instead of playing the deal out: all the tricks when
+		// its own cards make them unavoidable, or the exact number when it sees every card and
+		// the result is settled (botClaimValue). Once per deal, a refusal is not repeated.
 		ClaimAll: true, SimSamples: config.Interface.LocalBotSimSamples, OwnWhist: ownWhist,
 		// The second defender may take the half whist, and the return after it is decided by the
 		// simulation (lab keys own=1,ownrisk=0,nohalfpass=1,retpass=1). The first defender whists as
@@ -95,4 +96,9 @@ func localSearchOptions(seed int64, ownWhist bool, bidRisk float64) game.SearchO
 		DefendSim: config.Interface.LocalBotDefendSim, BidSigma: config.Interface.LocalBotBidSigma,
 		BidRisk: bidRisk,
 		UseEval: config.Interface.LocalBotEval10, EvalCalibrate: config.Interface.LocalBotEval10}
+}
+
+// claimOpen: the declarer may still propose a claim, even with a single card to play.
+func claimOpen(v game.View) bool {
+	return !v.ClaimRejected && v.TrickNo < 9 && slices.Contains(v.Actions, "claim")
 }
