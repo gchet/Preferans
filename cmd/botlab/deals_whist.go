@@ -28,6 +28,7 @@ func runDealsWhist(args []string) error {
 		o := game.DefaultSimOptions()
 		o.Samples, o.Belief = 100, 0.7
 		o.OwnChoice, o.NoHalfPass, o.RetPass, o.OwnRisk = own, own, own, risk
+		o.SecondPass = false // the released baseline being audited still let the second defender whist
 		return o
 	}
 	names, variants := []string{"released"}, []game.SimOptions{variant(false, 1)}

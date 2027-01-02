@@ -83,6 +83,10 @@ func labWhistSim(opt *LabSim) LabHook {
 //	passshift=S          tricks threshold shift at which a later bidder is assumed to bid (passsim)
 //	bias6..bias10=B      add B points to the simulated value of contracts of that level (calibration)
 //	partner=pass|whist   what the first defender assumes about the other defender (default whist)
+//	secondpass=1         the second defender balances a dark second whist against leaving a
+//	                     whisting partner alone; 0 restores the plain simulation comparison
+//	secondset=K          with secondpass=1, how many points the open single-whister defence is
+//	                     worth when the sampled declarer is certainly set
 //
 // Unknown keys are an error, so a typo cannot silently turn into a comparison of
 // identical bots.
@@ -165,6 +169,10 @@ func ParseLabPolicy(spec string) (LabPolicy, error) {
 			p.Sim.OwnWhist = number != 0
 		case "own":
 			p.Sim.OwnChoice = number != 0
+		case "secondpass":
+			p.Sim.SecondPass = number != 0
+		case "secondset":
+			p.Sim.SecondSet = number
 		case "wend":
 			p.Sim.WhistEndgame = int(number)
 		case "wpartner":

@@ -1,6 +1,7 @@
 package game
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -91,6 +92,89 @@ func TestFirstDefenderMayKeepPassAfterTwoPasses(t *testing.T) {
 				t.Fatalf("rewhist on %d was accepted after both passed", level)
 			}
 		}
+	}
+}
+
+// After a whisting partner the second defender still decides by simulation: a strong hand
+// may whist dark, while a high chance of setting the declarer is worth passing so that
+// the partner becomes the single whister and can open the defence. SecondSet is the price
+// of that coordination and must be able to change the answer on the same hand.
+func TestSimWhistSecondDefenderBalances(t *testing.T) {
+	card := func(suit, rank int) Card { return Card(suit*8 + rank) }
+	strong := []Card{
+		card(1, 7), card(1, 6), card(1, 5), card(1, 4), card(1, 3),
+		card(0, 7), card(2, 7), card(3, 7), card(0, 6), card(2, 6),
+	}
+	weak := []Card{
+		card(0, 0), card(0, 1), card(2, 0), card(2, 1), card(3, 0),
+		card(3, 1), card(1, 0), card(1, 1), card(0, 2), card(2, 2),
+	}
+	view := func(hand []Card) View {
+		s := auctionWinner(t, 4, DefaultRules(), Contract{Level: 6, Suit: 1})
+		s = step(t, s, s.Actor(), "declare", s.Bid, s.Hands[s.Actor()][0], s.Hands[s.Actor()][1])
+		first, second := s.Defenders[0], s.Defenders[1]
+		s = step(t, s, first, "whist", nil)
+		v := s.View(second)
+		v.Hand = hand
+		v.Players[second].Cards = append([]Card{}, hand...)
+		return v
+	}
+	decide := func(v View, set float64) string {
+		opt := DefaultSimOptions()
+		opt.OwnChoice, opt.NoHalfPass, opt.RetPass, opt.OwnRisk = true, true, true, 0
+		opt.Samples, opt.Belief, opt.SecondSet = 100, 0.7, set
+		cmd, ok := simWhist(context.Background(), &opt, v, 1)
+		if !ok {
+			t.Fatal("second defender decision was not simulated")
+		}
+		return cmd.Action
+	}
+	if got := decide(view(weak), 0); got != "pass" {
+		t.Fatalf("weak hand must pass, got %s", got)
+	}
+	if got := decide(view(strong), 0); got != "whist" {
+		t.Fatalf("strong hand must whist when coordination is not priced, got %s", got)
+	}
+	if got := decide(view(strong), 2); got != "pass" {
+		t.Fatalf("high set probability must give way to the open defence, got %s", got)
+	}
+}
+
+// The application path must keep both answers legal once the partner has whisted: the
+// soft rule is not an unconditional pass, and a pass leaves the mode/option choice to the
+// single whister.
+func TestSimWhistSecondDefenderAfterPartnerWhist(t *testing.T) {
+	seen := map[string]int{}
+	for _, n := range []int{3, 4} {
+		for _, level := range []int{6, 7, 8} {
+			for seed := int64(1); seed <= 4; seed++ {
+				s := auctionWinner(t, n, DefaultRules(), Contract{Level: level, Suit: 1})
+				s = step(t, s, s.Actor(), "declare", s.Bid, s.Hands[s.Actor()][0], s.Hands[s.Actor()][1])
+				first, second := s.Defenders[0], s.Defenders[1]
+				s = step(t, s, first, "whist", nil)
+				if s.Stage != "defend" || s.Actor() != second {
+					t.Fatalf("%d players, level %d: second defender must answer, stage %s", n, level, s.Stage)
+				}
+				situation, _ := s.BotChoices(second, nil)
+				command, stats := SearchBotCommand(context.Background(), situation, SearchOptions{
+					SimSamples: 100, OwnWhist: true, OwnChoice: true, Seed: seed,
+				})
+				if (command.Action != "pass" && command.Action != "whist") || stats.Samples == 0 {
+					t.Fatalf("%d players, level %d: second defender after a whist: action %q, samples %d", n, level, command.Action, stats.Samples)
+				}
+				seen[command.Action]++
+				next, err := Apply(s, command, nil)
+				if err != nil {
+					t.Fatalf("%d players, level %d: %s was rejected: %v", n, level, command.Action, err)
+				}
+				if command.Action == "pass" && (next.Actor() != first || next.Stage == "play") {
+					t.Fatalf("%d players, level %d: pass must leave the choice to the first defender, got stage %s actor %d", n, level, next.Stage, next.Actor())
+				}
+			}
+		}
+	}
+	if seen["pass"] == 0 || seen["whist"] == 0 {
+		t.Fatalf("expected both answers across the tested deals, got %v", seen)
 	}
 }
 

@@ -30,6 +30,22 @@ type SimOptions struct {
 	// PartnerPass makes the first defender assume that the other defender passes
 	// (what a bot does against humans); by default it assumes the partner whists.
 	PartnerPass bool
+	// SecondPass makes the second defender balance a dark second whist against leaving
+	// the partner as the only whister when the partner has already whisted. The partner
+	// then chooses open or closed defence alone, and in play the single whister controls
+	// both hands when open. A second whist turns the defence dark, where the two defenders
+	// cannot coordinate their leads; on recorded deals this let declarers make contracts
+	// the double-dummy analysis sees as settable, while the open single whister converted
+	// most of the same sets. SecondSet prices that coordination: the second whist must
+	// beat the pass by SecondSet points for each unit of probability that the sampled
+	// declarer goes down. A strong hand still whists (its own tricks are paid in full
+	// instead of being split), while a high chance of a set gives way to the open
+	// defence. False disables the rule and restores the plain simulation comparison.
+	SecondPass bool
+	// SecondSet is the value, in points, of the open single-whister defence when the
+	// sampled declarer is certainly set (see SecondPass). It is scaled by the share of
+	// samples where the declarer fails to take the contract.
+	SecondSet float64
 	// Endgame, when positive, plays the sampled deal out exactly (perfect play of
 	// all three hands as the sample shows them) once this many cards or fewer
 	// remain, instead of with the rollout heuristic to the end.
@@ -59,7 +75,7 @@ type SimOptions struct {
 	// whists scores nothing from defending, so the defence value would price a deal it never
 	// plays, and DefendSim is ignored (the pass is worth PassValue, zero by default). The
 	// application sets this from the host's setting; the lab sets it with ownwhist=1.
-	OwnWhist  bool
+	OwnWhist bool
 	// OwnChoice, when set, lets a defender take "own" (half) on the defend or option
 	// stage and makes the first defender on the return stage compare a whist with leaving
 	// the own to the partner. The lab sets it with own=1; the application leaves it off.
@@ -67,7 +83,7 @@ type SimOptions struct {
 	// OwnRisk is how many standard deviations of the sampled whist result the own must
 	// beat: a whist is chosen only when mean - OwnRisk*sigma is above the own value, so
 	// an uncertain whist (a wide spread, no sure trick) gives way to the guaranteed own.
-	OwnRisk  float64
+	OwnRisk float64
 	// WhistVsZero decides a plain whist by the sign of the whist's own expected result, not by
 	// its difference from the pass. The pass is not worth zero (the scorer is relative), so this is
 	// kept only for the lab, to measure what the comparison with the pass is worth (whistzero=1).
@@ -84,7 +100,7 @@ type SimOptions struct {
 	// PartnerTricks, when positive, makes a partner who has not answered yet whist in a sample
 	// only if handTricks of his sampled hand reaches it, instead of always whisting.
 	PartnerTricks float64
-	DefendSim float64
+	DefendSim     float64
 	// UseEval takes every trick estimate of the bidding model from the trained hand evaluator
 	// (eval10) instead of handTricks. The lab sets it with eval10=1; the application leaves it
 	// off until a measurement shows the evaluator is better. EvalBid and EvalDiscard take the
@@ -142,9 +158,16 @@ type SimOptions struct {
 // careful fraction of the measured loss.
 var simPassPenalty = [5]float64{0, 0, 1.0, 2.5, 6}
 
+// simDiscardTopK is the number of discard-and-contract candidates valued by simulation.
+// The heuristic pre-ranking gives a whole trump suit the same estimate for many discards
+// (a length bonus depends only on the suit), so a small global cut can leave one suit
+// unrepresented: in deal 69a5abd4 (round 6) the best 6♣ hand was 22nd by handTricks and
+// was cut off by 12, and the bot declared 6♦ with three tricks instead of six.
+const simDiscardTopK = 64
+
 // DefaultSimOptions returns the parameters that the lab found to be a plateau.
 func DefaultSimOptions() SimOptions {
-	return SimOptions{Samples: 60, Margin: 0, PassValue: 0, TopK: 12, WhistMin: 0, OwnRisk: 1}
+	return SimOptions{Samples: 60, Margin: 0, PassValue: 0, TopK: simDiscardTopK, WhistMin: 0, OwnRisk: 1, SecondPass: true, SecondSet: 1}
 }
 
 // simTricks is the trick estimate the bidding model works with: the trained evaluator when the
@@ -742,6 +765,7 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 	if partner < 0 || v.Contract.Suit < 0 || v.Contract.Suit > 4 {
 		return Command{}, false
 	}
+	partnerWhisted := opt.SecondPass && v.Stage == "defend" && len(v.Defence) > partner && v.Defence[partner] == 2
 	mine := simMask(v.Hand)
 	partnerDefence := 2
 	if v.Stage == "return" {
@@ -755,7 +779,7 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 		partnerDefence = 2
 	}
 	partnerOpen := v.Stage != "return" && !opt.PartnerPass && !(len(v.Defence) > partner && (v.Defence[partner] == 1 || v.Defence[partner] == 2))
-	var whist, whistSq, pass, weight float64
+	var whist, whistSq, pass, weight, setWeight float64
 	for s := 0; s < opt.Samples; s++ {
 		if ctx.Err() != nil {
 			return Command{}, false
@@ -770,6 +794,9 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 			continue
 		}
 		taken := e.playout(hands, *v.Contract, declarer)
+		if taken[declarer] < v.Contract.Level {
+			setWeight += w
+		}
 		sampleDefence := partnerDefence
 		if partnerOpen && opt.PartnerTricks > 0 && handTricks(simCards(hands[partner]), v.Contract.Suit) < opt.PartnerTricks {
 			sampleDefence = 1
@@ -794,6 +821,10 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 	}
 	mean := whist / weight
 	passMean := pass / weight
+	coordination := 0.0
+	if partnerWhisted {
+		coordination = opt.SecondSet * setWeight / weight
+	}
 	margin := opt.WhistMin
 	if v.Stage == "defend" && opt.FirstMin != 0 {
 		for k := 1; k <= len(v.Players); k++ {
@@ -847,18 +878,19 @@ func simWhist(ctx context.Context, opt *SimOptions, v View, seed int64) (Command
 		if opt.NoHalfPass {
 			value = edge - passMean
 		}
+		value -= coordination
 		if value > margin {
 			return Command{Action: "whist"}, true
 		}
 		return Command{Action: "pass"}, true
 	}
 	if opt.WhistVsZero {
-		if mean > opt.WhistMin {
+		if mean-coordination > opt.WhistMin {
 			return Command{Action: "whist"}, true
 		}
 		return Command{Action: "pass"}, true
 	}
-	if (whist-pass)/weight > margin {
+	if (whist-pass)/weight-coordination > margin {
 		return Command{Action: "whist"}, true
 	}
 	return Command{Action: "pass"}, true

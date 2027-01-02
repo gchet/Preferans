@@ -114,6 +114,36 @@ func simSimBelief(opt *SimOptions, hand []Card, c Contract) float64 {
 	return simBeliefWeight(opt, hand, c)
 }
 
+// The discard candidates were cut to the twelve best by handTricks before the simulation.
+// On a hand with three low trumps the length bonus makes 6♦ look better than 6♣ for every
+// discard, so the whole club suit was dropped: deal 69a5abd4 (round 6) declared 6♦ for
+// three tricks while 6♣ takes six. The wider cut must let the simulation see 6♣.
+func TestSimDiscardEvaluatesTheBestContract(t *testing.T) {
+	s, err := New(3, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.View(1)
+	v.Stage = "discard"
+	v.Seat, v.Dealer, v.Declarer = 1, 0, 1
+	v.Hand = []Card{0, 1, 4, 8, 11, 14, 15, 18, 19, 20, 30, 31} // 7♠ 8♠ В♠ 7♣ 10♣ К♣ Т♣ 9♦ 10♦ В♦ К♥ Т♥
+	v.Bid = &Contract{Level: 6, Suit: 0}
+	v.Contracts = nil
+	for _, c := range Contracts() {
+		if !c.NoTalon && !c.Misere && c.Rank() >= v.Bid.Rank() {
+			v.Contracts = append(v.Contracts, c)
+		}
+	}
+	opt := DefaultSimOptions()
+	ranking, ok := simDiscardRanking(context.Background(), &opt, v, 1)
+	if !ok || len(ranking) == 0 {
+		t.Fatal("no discard ranking")
+	}
+	if best := ranking[0]; best.Contract.Level != 6 || best.Contract.Suit != 1 {
+		t.Fatalf("best contract %+v (value %.2f), want 6♣", best.Contract, best.Value)
+	}
+}
+
 // A hand with four aces and four kings is worth a bid, however pessimistic the estimate of
 // the contract is: passing it into an all-pass deal costs several points (the lab found the
 // bot passed such hands).
